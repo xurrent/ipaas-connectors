@@ -54,6 +54,11 @@ describe 'Microsoft Exchange Online Set automatic replies Action', :action, :mic
       expect(patched(status: 'alwaysEnabled', externalAudience: 'all')).to have_been_made
     end
 
+    it 'keeps the messages when they are mapped from empty fields' do
+      run_action(input(internal_message: '', external_message: '  '))
+      expect(patched(status: 'alwaysEnabled', externalAudience: 'all')).to have_been_made
+    end
+
     it 'limits the external audience when the step asks' do
       run_action(input(external_audience: 'Contacts only'))
       expect(a_request(:patch, settings_url)
@@ -107,17 +112,21 @@ describe 'Microsoft Exchange Online Set automatic replies Action', :action, :mic
     expect(output['changed']).to be(false)
   end
 
-  it 'changes a schedule whose end moved' do
-    stub_current(disabled_setting.merge(
-                   status: 'scheduled', internalReplyMessage: 'I have left.',
-                   externalReplyMessage: 'Please write to support@contoso.com.',
-                   scheduledStartDateTime: { dateTime: '2026-12-01T08:00:00.0000000', timeZone: 'UTC' },
-                   scheduledEndDateTime: 'not a time',
-                 ))
-    stub_settings
-    output = run_action(input(status: 'Scheduled', scheduled_start: '2026-12-01T09:00:00+01:00',
-                              scheduled_end: '2026-12-15T17:00:00+01:00'))
-    expect(output['changed']).to be(true)
+  [[{ dateTime: '2026-12-20T16:00:00.0000000', timeZone: 'UTC' }, 'a later end'],
+   [{ dateTime: '2026-12-15T16:00:00.0000000', timeZone: 'Pacific Standard Time' }, 'another time zone'],
+   ['not a time', 'an end Graph wrote oddly'],].each do |current_end, label|
+    it "changes a schedule with #{label}" do
+      stub_current(disabled_setting.merge(
+                     status: 'scheduled', internalReplyMessage: 'I have left.',
+                     externalReplyMessage: 'Please write to support@contoso.com.',
+                     scheduledStartDateTime: { dateTime: '2026-12-01T08:00:00.0000000', timeZone: 'UTC' },
+                     scheduledEndDateTime: current_end,
+                   ))
+      stub_settings
+      output = run_action(input(status: 'Scheduled', scheduled_start: '2026-12-01T09:00:00+01:00',
+                                scheduled_end: '2026-12-15T17:00:00+01:00'))
+      expect(output['changed']).to be(true)
+    end
   end
 
   it 'refuses a schedule without an End' do
@@ -128,6 +137,13 @@ describe 'Microsoft Exchange Online Set automatic replies Action', :action, :mic
   it 'refuses a schedule without a Start' do
     expect { run_action(input(status: 'Scheduled', scheduled_end: '2026-12-01T09:00:00Z')) }
       .to raise_error(IPaaS::Job::FailJob, 'Scheduled replies need both Start and End.')
+  end
+
+  it 'refuses a schedule that ends when it starts' do
+    expect do
+      run_action(input(status: 'Scheduled', scheduled_start: '2026-12-15T09:00:00Z',
+                       scheduled_end: '2026-12-15T09:00:00Z'))
+    end.to raise_error(IPaaS::Job::FailJob, 'End must be after Start.')
   end
 
   it 'refuses a schedule that ends before it starts' do
@@ -184,12 +200,13 @@ describe 'Microsoft Exchange Online Set automatic replies Action', :action, :mic
     it 'fails when the change was not answered in time, because it may have been applied' do
       stub_request(:patch, settings_url).to_raise(Faraday::TimeoutError.new('Net::ReadTimeout'))
       expect { run_action(input) }
-        .to raise_error(IPaaS::Job::FailJob, /\AMicrosoft Graph did not answer the automatic replies update in time/)
+        .to raise_error(IPaaS::Job::FailJob, /\AMicrosoft Graph did not answer the automatic replies update \(/)
     end
 
     it 'pauses the step when the connection to Graph could not be made' do
-      stub_request(:patch, settings_url).to_raise(Faraday::ConnectionFailed.new('Connection refused'))
-      expect_reschedule_after(30, /\AMicrosoft Graph did not answer \(Connection refused\)/) { run_action(input) }
+      stub_request(:patch, settings_url)
+        .to_raise(Faraday::ConnectionFailed.new('Failed to open TCP connection to graph.microsoft.com:443 (refused)'))
+      expect_reschedule_after(30, /\AMicrosoft Graph did not answer \(Failed to open/) { run_action(input) }
     end
   end
 

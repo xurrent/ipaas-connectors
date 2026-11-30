@@ -42,6 +42,7 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
   READ_CMDLET_PREFIX    = 'Get-'.freeze
   READ_TIMEOUT_ERRORS   = ['Faraday::TimeoutError'].freeze
   NETWORK_ERRORS        = %w[Faraday::TimeoutError Faraday::ConnectionFailed].freeze
+  UNSENT_REQUEST        = /\AFailed to open TCP connection/
   BUSY_SIGN_IN          = /\AUnable to authenticate to (\S+) \(HTTP (429|5\d\d)\)\z/
   TRANSIENT_RETRY_AFTER = 30
   TOKEN_LIFETIME_NOTE   = 'A change to the app\'s permissions or roles reaches the connector within an hour, when ' \
@@ -82,6 +83,7 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
   }.freeze
   DEFAULT_SHARING_PERMISSION = 'None'.freeze
   NO_SHARING_FLAGS           = 'None'.freeze
+  BUILT_IN_FOLDER_USERS      = %w[default anonymous].freeze
   DELEGATE_ACCESS_RIGHT      = 'Editor'.freeze
 
   UNLIMITED_HOLD = 'Unlimited'.freeze
@@ -664,7 +666,7 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
       input_schema do
         field :mailbox, 'Mailbox', :string,
               required: true,
-              hint: 'The mailbox: its user principal name, object id or SMTP address.'
+              hint: 'The mailbox: its user principal name or Entra object ID.'
         field :status, 'Status', :string,
               required: true,
               enumeration: AUTO_REPLY_STATUSES.keys,
@@ -767,7 +769,9 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
 
         The calendar is found by its folder type, so the step works whatever language the mailbox uses. A user who already has access gets the new access rights instead of a second entry.
 
-        Sharing permission **Delegate** also sends the mailbox's meeting requests to the user, and **Delegate and private items** lets them see private appointments. Both need the Editor access right.
+        Sharing permission **Delegate** also sends the mailbox's meeting requests to the user and adds them to the mailbox's Send on Behalf list, and **Delegate and private items** lets them see private appointments as well. Both need the Editor access right; any other right takes delegate status away.
+
+        The calendar's built-in Default and Anonymous entries are refused, so the step cannot open the calendar to the whole organization or to anonymous users.
 
         When the user already has exactly these rights, nothing changes and `changed` is false.
       END_OF_DESCRIPTION
@@ -810,13 +814,18 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
         if sharing && rights != DELEGATE_ACCESS_RIGHT
           fail_job!("Sharing permission #{sharing_name} needs the Editor access right, not #{rights}.")
         end
+        if BUILT_IN_FOLDER_USERS.include?(user.downcase)
+          who = user.downcase == 'default' ? 'everyone in the organization' : 'anonymous users'
+          fail_job!("User '#{user}' is the calendar's built-in #{user.capitalize} entry, which stands for #{who}. " \
+                    'Name a person.')
+        end
 
         calendar = helpers.calendar_folder(mailbox)
         existing = helpers.folder_permission(calendar, user)
         changed = existing.nil? || !helpers.same_folder_permission?(existing, rights, sharing)
         if changed
           cmdlet = existing.nil? ? 'Add-MailboxFolderPermission' : 'Set-MailboxFolderPermission'
-          flags = existing.nil? ? sharing : (sharing || NO_SHARING_FLAGS)
+          flags = existing.nil? || rights != DELEGATE_ACCESS_RIGHT ? sharing : (sharing || NO_SHARING_FLAGS)
           parameters = { Identity: calendar, User: user, AccessRights: [rights], SharingPermissionFlags: flags }
           helpers.exchange_cmdlet(cmdlet, parameters.compact)
         end
@@ -1006,8 +1015,7 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
       response = helpers.post_cmdlet(cmdlet, parameters)
       if response.status == 200
         body = response.body.to_s.strip.empty? ? {} : parse_json_response(response.body.to_s)
-        output = body.is_a?(Hash) && body.key?('value') ? body['value'] : body
-        output = [] if output == {}
+        output = body.is_a?(Hash) ? body.fetch('value', []) : nil
         fail_job!("Exchange Online answered #{cmdlet} without a value list.") unless output.is_a?(Array)
 
         next output.map { |item| helpers.plain_object(item) }
@@ -1064,9 +1072,11 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
     helper :retry_if_transient do |error, service, read:, request: nil|
       raise error if error.is_a?(IPaaS::Job::RescheduleJob) || error.is_a?(IPaaS::Job::FailJob)
 
-      if READ_TIMEOUT_ERRORS.include?(error.class.name) && !read
-        fail_job!("#{service} did not answer #{request} in time (#{error.message}). The change may have been " \
-                  'applied: check it in Exchange before running the step again.')
+      lost = READ_TIMEOUT_ERRORS.include?(error.class.name) ||
+             (NETWORK_ERRORS.include?(error.class.name) && !UNSENT_REQUEST.match?(error.message.to_s))
+      if lost && !read
+        fail_job!("#{service} did not answer #{request} (#{error.message}). The change may have been applied: " \
+                  'check it in Exchange before running the step again.')
       end
       if NETWORK_ERRORS.include?(error.class.name)
         backoff("#{service} did not answer (#{error.message}). The step runs again shortly.",
@@ -1296,8 +1306,8 @@ class MicrosoftExchangeOnlineConnector < IPaaS::Connector::Definition
       next { status: status } if status == AUTO_REPLY_STATUSES['Disabled']
 
       audience = EXTERNAL_AUDIENCES[fields[:external_audience].presence || DEFAULT_EXTERNAL_AUDIENCE]
-      setting = { status: status, internalReplyMessage: fields[:internal_message],
-                  externalReplyMessage: fields[:external_message], externalAudience: audience, }.compact
+      setting = { status: status, internalReplyMessage: fields[:internal_message].presence,
+                  externalReplyMessage: fields[:external_message].presence, externalAudience: audience, }.compact
       next setting if status == AUTO_REPLY_STATUSES['Enabled']
 
       start = fields[:scheduled_start]

@@ -52,6 +52,12 @@ describe 'Microsoft Exchange Online Add email alias Action', :action, :microsoft
     end.to raise_error(IPaaS::Job::FailJob, /outside the organization/)
   end
 
+  it 'matches an alias given in other letter case' do
+    stub_cmdlet('Get-Mailbox', output: [mailbox.merge(EmailAddresses: ['smtp:jane.smith@contoso.com'])],
+                               with: { Identity: 'jane@contoso.com' })
+    expect(run_action(input(alias: 'Jane.Smith@Contoso.COM'))['changed']).to be(false)
+  end
+
   it 'reports no change for a synchronized mailbox that already carries the alias' do
     stub_cmdlet('Get-Mailbox', output: [mailbox.merge(IsDirSynced: 'True',
                                                       EmailAddresses: ['smtp:jane.smith@contoso.com'])],

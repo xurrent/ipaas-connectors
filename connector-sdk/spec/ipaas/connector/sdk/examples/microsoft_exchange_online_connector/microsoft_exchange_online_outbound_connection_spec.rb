@@ -153,10 +153,17 @@ describe 'Microsoft Exchange Online Connection', :outbound_connection, :microsof
         .to raise_error(IPaaS::Job::FailJob, 'Exchange Online answered Get-Mailbox without a value list.')
     end
 
-    it 'fails when Exchange answers success with a JSON list instead of an object' do
-      stub_request(:post, invoke_url).to_return(status: 200, body: '"done"')
-      expect { call_helper(:exchange_cmdlet, 'Get-Mailbox', parameters) }
-        .to raise_error(IPaaS::Job::FailJob, 'Exchange Online answered Get-Mailbox without a value list.')
+    ['"done"', '[{"Name": "Support"}]'].each do |body|
+      it "fails when Exchange answers success with JSON that is not an object: #{body}" do
+        stub_request(:post, invoke_url).to_return(status: 200, body: body)
+        expect { call_helper(:exchange_cmdlet, 'Get-Mailbox', parameters) }
+          .to raise_error(IPaaS::Job::FailJob, 'Exchange Online answered Get-Mailbox without a value list.')
+      end
+    end
+
+    it 'answers an empty list when a cmdlet that outputs nothing sends no value at all' do
+      stub_request(:post, invoke_url).to_return(status: 200, body: { '@odata.context' => 'x' }.to_json)
+      expect(call_helper(:exchange_cmdlet, 'Set-Mailbox', parameters)).to eq([])
     end
 
     it 'answers nil for the exception the caller tolerates, matched by its short name only' do
@@ -261,14 +268,30 @@ describe 'Microsoft Exchange Online Connection', :outbound_connection, :microsof
     it 'fails a change whose answer did not arrive in time, because it may have been applied' do
       stub_request(:post, invoke_url).to_raise(Faraday::TimeoutError.new('Net::ReadTimeout'))
       expect { call_helper(:exchange_cmdlet, 'Add-MailboxPermission', parameters) }
-        .to raise_error(IPaaS::Job::FailJob, /\AExchange Online did not answer Add-MailboxPermission in time \(.+\)\. /)
+        .to raise_error(IPaaS::Job::FailJob,
+                        /\AExchange Online did not answer Add-MailboxPermission \(.+\)\. The change /)
     end
 
-    it 'pauses even a change when the connection to Exchange could not be made' do
-      stub_request(:post, invoke_url).to_raise(Faraday::ConnectionFailed.new('Connection refused'))
-      expect_reschedule_after(30, 'Exchange Online did not answer (Connection refused). ' \
-                                  'The step runs again shortly.') do
+    it 'pauses even a change when the connection to Exchange could not be opened, as nothing was sent' do
+      unsent = 'Failed to open TCP connection to outlook.office365.com:443 (Connection refused - connect(2))'
+      stub_request(:post, invoke_url).to_raise(Faraday::ConnectionFailed.new(unsent))
+      expect_reschedule_after(30, /\AExchange Online did not answer \(Failed to open TCP connection/) do
         call_helper(:exchange_cmdlet, 'Set-Mailbox', parameters)
+      end
+    end
+
+    it 'fails a change whose connection dropped after the request went out, because it may have been applied' do
+      stub_request(:post, invoke_url).to_raise(Faraday::ConnectionFailed.new('Connection reset by peer'))
+      expect { call_helper(:exchange_cmdlet, 'Add-MailboxPermission', parameters) }
+        .to raise_error(IPaaS::Job::FailJob, 'Exchange Online did not answer Add-MailboxPermission (Connection reset ' \
+                                             'by peer). The change may have been applied: check it in Exchange ' \
+                                             'before running the step again.')
+    end
+
+    it 'pauses a read whose connection dropped' do
+      stub_request(:post, invoke_url).to_raise(Faraday::ConnectionFailed.new('end of file reached'))
+      expect_reschedule_after(30, /\AExchange Online did not answer \(end of file reached\)/) do
+        call_helper(:exchange_cmdlet, 'Get-Mailbox', parameters)
       end
     end
 

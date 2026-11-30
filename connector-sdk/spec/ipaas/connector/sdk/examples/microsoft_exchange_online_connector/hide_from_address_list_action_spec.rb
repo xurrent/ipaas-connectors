@@ -33,6 +33,12 @@ describe 'Microsoft Exchange Online Hide from address list Action', :action, :mi
     expect(cmdlet_request('Set-Mailbox')).not_to have_been_made
   end
 
+  it 'reads a hidden flag Exchange wrote as the string True' do
+    stub_cmdlet('Get-Mailbox', output: [{ HiddenFromAddressListsEnabled: 'True' }],
+                               with: { Identity: 'leaver@contoso.com' })
+    expect(run_action(input)['changed']).to be(false)
+  end
+
   it 'reports no change for a synchronized mailbox that already is hidden' do
     stub_cmdlet('Get-Mailbox', output: [{ HiddenFromAddressListsEnabled: true, IsDirSynced: true }],
                                with: { Identity: 'leaver@contoso.com' })

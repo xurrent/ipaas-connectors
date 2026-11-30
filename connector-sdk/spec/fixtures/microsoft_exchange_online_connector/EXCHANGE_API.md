@@ -82,7 +82,8 @@ the connector matches the exception's short name.
 | 503 | Pauses the step for 60 s |
 | 502, 504 | A read pauses for 60 s. A change fails: its answer was lost, so it may have been applied |
 | No answer in time (read timeout) | A read pauses for 30 s. A change fails, as for 502 and 504 |
-| No connection (refused, DNS, connect timeout) | Pauses the step for 30 s: nothing reached Exchange |
+| Connection dropped after the request went out (reset, end of file) | A read pauses for 30 s. A change fails, as for 502 and 504 |
+| No connection opened (refused, DNS, connect timeout: "Failed to open TCP connection") | Pauses the step for 30 s: nothing reached Exchange |
 | Sign-in answers 429 or 5xx, or does not answer | Pauses the step for 30 s; refused credentials fail at once |
 | Other | Fails with the status, the exception and the message, unless the action treats the exception as "already so" |
 
@@ -100,8 +101,10 @@ token expires.
 - `EmailAddresses` reads `["smtp:alias@...", "SMTP:primary@..."]`; upper-case `SMTP` is the primary address.
 - `ForwardingSmtpAddress` reads `"smtp:user@..."`. Exchange ignores it while `ForwardingAddress` is set, so the
   connector sets `ForwardingAddress` and clears `ForwardingSmtpAddress`.
-- `SharingPermissionFlags` is a string, `"Delegate, CanViewPrivateItems"`, or null. `Set-MailboxFolderPermission`
-  without the parameter keeps a delegate a delegate; only `None` takes it away.
+- `SharingPermissionFlags` is a string, `"Delegate, CanViewPrivateItems"`, or null. Exchange accepts the parameter
+  with the Editor right only (HTTP 500 otherwise). With Editor, leaving it out keeps a delegate a delegate and only
+  `None` takes it away; moving to any other right takes delegate status away by itself.
+- Every calendar carries the built-in entries `Default` (the whole organization) and `Anonymous`.
 - `TotalItemSize` reads `"11.74 KB (12,020 bytes)"`; the byte count is the exact part.
 - `LitigationHoldDuration` reads `"30.00:00:00"` or `"Unlimited"`.
 - Booleans may come as `true` or as the string `"True"`.

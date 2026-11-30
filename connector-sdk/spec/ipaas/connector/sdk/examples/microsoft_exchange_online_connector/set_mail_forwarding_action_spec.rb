@@ -49,6 +49,11 @@ describe 'Microsoft Exchange Online Set mail forwarding Action', :action, :micro
       expect(cmdlet_request('Set-Mailbox')).not_to have_been_made
     end
 
+    it 'reads a Keep a copy flag Exchange wrote as the string True' do
+      stub_mailbox({ ForwardingAddress: manager_id, ForwardingSmtpAddress: nil, DeliverToMailboxAndForward: 'True' })
+      expect(run_action(input)['changed']).to be(false)
+    end
+
     it 'replaces an SMTP forward set beside it, which Exchange would ignore while it holds a recipient' do
       stub_mailbox({ ForwardingAddress: manager_id, ForwardingSmtpAddress: 'smtp:old@contoso.com',
                      DeliverToMailboxAndForward: true, })

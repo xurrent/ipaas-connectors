@@ -49,13 +49,13 @@ describe 'Microsoft Exchange Online Grant calendar delegate access Action', :act
                             SharingPermissionFlags: 'Delegate,CanViewPrivateItems', })).to have_been_made
   end
 
-  it 'changes the rights of a user who already has other rights, saying the sharing flags too' do
+  it 'changes the rights of a user who already has other rights, without sharing flags, which need Editor' do
     stub_entry({ AccessRights: ['AvailabilityOnly'] })
     stub_cmdlet('Set-MailboxFolderPermission', output: [])
     expect(run_action(input)['changed']).to be(true)
     expect(cmdlet_request('Set-MailboxFolderPermission',
-                          { Identity: calendar, User: 'jane@contoso.com', AccessRights: ['Reviewer'],
-                            SharingPermissionFlags: 'None', })).to have_been_made
+                          { Identity: calendar, User: 'jane@contoso.com', AccessRights: ['Reviewer'] }))
+      .to have_been_made
     expect(cmdlet_request('Add-MailboxFolderPermission')).not_to have_been_made
   end
 
@@ -66,6 +66,29 @@ describe 'Microsoft Exchange Online Grant calendar delegate access Action', :act
     expect(cmdlet_request('Set-MailboxFolderPermission',
                           { Identity: calendar, User: 'jane@contoso.com', AccessRights: ['Editor'],
                             SharingPermissionFlags: 'None', })).to have_been_made
+  end
+
+  it 'moves a delegate to Reviewer without sharing flags, which takes delegate status away' do
+    stub_entry({ AccessRights: ['Editor'], SharingPermissionFlags: 'Delegate' })
+    stub_cmdlet('Set-MailboxFolderPermission', output: [])
+    expect(run_action(input)['changed']).to be(true)
+    expect(cmdlet_request('Set-MailboxFolderPermission',
+                          { Identity: calendar, User: 'jane@contoso.com', AccessRights: ['Reviewer'] }))
+      .to have_been_made
+  end
+
+  it 'reads a sharing flag of None as no flags' do
+    stub_entry({ AccessRights: ['Editor'], SharingPermissionFlags: 'None' })
+    expect(run_action(input(access_rights: 'Editor'))['changed']).to be(false)
+  end
+
+  [%w[Default everyone in the organization], %w[anonymous anonymous users]].each do |entry, *who|
+    it "refuses the built-in #{entry} entry, which stands for #{who.join(' ')}" do
+      expect { run_action(input(user: entry, access_rights: 'Owner')) }
+        .to raise_error(IPaaS::Job::FailJob, "User '#{entry}' is the calendar's built-in #{entry.capitalize} entry, " \
+                                             "which stands for #{who.join(' ')}. Name a person.")
+      expect(cmdlet_request('Get-MailboxFolderStatistics')).not_to have_been_made
+    end
   end
 
   it 'changes nothing when the user already has exactly these rights' do
