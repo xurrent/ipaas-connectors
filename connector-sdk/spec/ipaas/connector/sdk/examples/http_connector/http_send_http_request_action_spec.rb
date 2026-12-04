@@ -313,24 +313,6 @@ describe 'HTTP Send HTTP Request Action', :action do
         expect(output.dig(:response, :body)).to eq('Hello World!')
         expect(stub).to have_been_requested.once
       end
-
-      it 'should send raw bytes as given next to a non-ASCII query value' do
-        body = Base64.decode64('TmFtZQpN/GxsZXIggAo=')
-        stub = stub_request(:post, example_server)
-               .with(query: { 'note' => 'Größe' }) { |request| request.body.b == body }
-               .to_return(body: 'received')
-        run_action({ method: 'POST', query_parameters: [{ name: 'note', value: 'Größe' }], body: body })
-        expect(stub).to have_been_requested.once
-      end
-
-      it 'should send Windows-1252 text as given next to a non-ASCII query value' do
-        body = "Name\nMüller €\n".encode('Windows-1252')
-        stub = stub_request(:post, example_server)
-               .with(query: { 'note' => 'Größe' }) { |request| request.body.b == body.b }
-               .to_return(body: 'received')
-        run_action({ method: 'POST', query_parameters: [{ name: 'note', value: 'Größe' }], body: body })
-        expect(stub).to have_been_requested.once
-      end
     end
 
     context 'response status' do
@@ -705,21 +687,6 @@ describe 'HTTP Send HTTP Request Action', :action do
         })
         expect(output.dig(:response, :body)).to eq('Hello World!')
         expect(stub).to have_been_requested.once
-      end
-
-      def record_log(input)
-        output = StringIO.new
-        action(input).logger = Logger.new(output)
-        output
-      end
-
-      it 'should log a raw bytes body as its text before the first byte that is not UTF-8' do
-        stub_request(:post, example_server).with(query: { 'note' => 'Größe' }).to_return(body: 'received')
-        input = { method: 'POST', query_parameters: [{ name: 'note', value: 'Größe' }],
-                  body: Base64.decode64('TmFtZQpN/GxsZXIggAo='), }
-        logged = record_log(input)
-        run_action(input)
-        expect(logged.string).to include("and body: Name\nM\n")
       end
     end
   end

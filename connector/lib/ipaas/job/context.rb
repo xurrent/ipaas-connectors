@@ -125,7 +125,7 @@ module IPaaS
         def interpolate(message, interpolation)
           return message unless interpolation
 
-          message % IPaaS::Job::LogText.utf8(interpolation.symbolize_keys)
+          message % interpolation.symbolize_keys
         end
 
         def job_context_identifier_store

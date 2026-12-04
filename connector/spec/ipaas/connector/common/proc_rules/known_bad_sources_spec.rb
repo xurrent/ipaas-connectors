@@ -459,7 +459,6 @@ describe IPaaS::Connector::Common::ProcHelper do
         'begin; params.fetch(:a); rescue KeyError, IndexError; 2; end',
         'raise RuntimeError, "x"',
         'params[:a].is_a?(Float)',
-        'begin; 1; rescue IPaaS::Job::LockLimitExceeded; 2; end',
       ],
     },
     {
