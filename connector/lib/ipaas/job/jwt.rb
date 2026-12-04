@@ -11,6 +11,7 @@ module IPaaS
       MAX_JTI_LENGTH = 256
       MAX_IAT_DRIFT = IPaaS.make_shareable(1.minute)
       JTI_CACHE_DURATION = IPaaS.make_shareable(2 * MAX_IAT_DRIFT)
+      JTI_KEY_PREFIX = 'jwt/jti/'.freeze
       SUPPORTED_ALGORITHMS = IPaaS.make_shareable(%w[RS256 RS384 RS512 ES256 ES384 ES512])
       ASYMMETRIC_JWK_KTYS = IPaaS.make_shareable(%w[RSA EC])
 
@@ -263,7 +264,7 @@ module IPaaS
 
         def validate_jti_uniqueness(jti, cache)
           raise NotImplementedError, 'Cannot validate JWT ID claim without cache' if cache.nil?
-          return unless cache.increment("jwt/jti/#{jti}", 1, expires_in: JTI_CACHE_DURATION) > 1
+          return unless cache.increment("#{JTI_KEY_PREFIX}#{jti}", 1, expires_in: JTI_CACHE_DURATION) > 1
           raise IPaaS::Error, 'JWT ID claim invalid'
         end
       end

@@ -54,7 +54,34 @@ module IPaaS
           end
         end
 
+        def default_response(job_uuid, response_headers)
+          content = if job_uuid
+                      default_response_with_job(job_uuid, response_headers)
+                    else
+                      default_response_no_job(response_headers)
+                    end
+          headers = content[:headers].merge('content-type': content[:content_type])
+                                     .with_indifferent_access
+          { status: 200, body: content[:body], headers: headers }
+        end
+
         private
+
+        def default_response_no_job(response_headers)
+          {
+            headers: response_headers,
+            content_type: 'text/plain; charset=utf-8',
+            body: ' ',
+          }
+        end
+
+        def default_response_with_job(job_uuid, response_headers)
+          {
+            headers: response_headers.merge('x-job-uuid': job_uuid),
+            content_type: 'application/json; charset=utf-8',
+            body: { job_uuid: job_uuid }.to_json,
+          }
+        end
 
         def copy_trigger_values(trigger, hash)
           trigger.description = loaded_text(hash[:description])
@@ -98,7 +125,7 @@ module IPaaS
         request.body&.rewind
         inbound_connection.validate_request(request)
         request.body&.rewind
-        raw_output = trigger_template.call_function(:parse, self, request)
+        raw_output = parse_output(request)
         raw_output = hash_with_encrypted_secrets(raw_output, output_schema)
         fixed_mapping = IPaaS::Connector::Mapping::FieldMapping.fixed_mapping(raw_output)
         mapped_output = output_schema.resolve(self, fixed_mapping)
@@ -122,14 +149,7 @@ module IPaaS
       end
 
       def prepare_default_response(context, response_headers)
-        content = if context[:job_uuid].present?
-                    default_response_with_job(context, response_headers)
-                  else
-                    default_response_no_job(context, response_headers)
-                  end
-        headers = content[:headers].merge('content-type': content[:content_type])
-                                   .with_indifferent_access
-        { status: 200, body: content[:body], headers: headers }
+        self.class.default_response(context[:job_uuid].presence, response_headers)
       end
 
       def extract_blueprint
@@ -173,6 +193,12 @@ module IPaaS
 
       private
 
+      def parse_output(request)
+        trigger_template.call_function(:parse, self, request)
+      rescue IPaaS::Encryption::Errors::InvalidHashedCredential => e
+        fail_job!("#{IPaaS::Connector::Connection::INCORRECT_SETUP_MESSAGE} #{e.message}")
+      end
+
       def config_mapping_valid?
         return unless trigger_template
         return if IPaaS::Connector::Mapping.invalid_mapping?(self, :config_mapping)
@@ -192,23 +218,6 @@ module IPaaS
         return if self.blueprint_checksum
 
         errors.add(:blueprint_checksum, 'Blueprint files must be extracted to support provisioning.')
-      end
-
-      def default_response_no_job(_context, response_headers)
-        {
-          headers: response_headers,
-          content_type: 'text/plain; charset=utf-8',
-          body: ' ',
-        }
-      end
-
-      def default_response_with_job(context, response_headers)
-        job_uuid = context[:job_uuid]
-        {
-          headers: response_headers.merge('x-job-uuid': job_uuid),
-          content_type: 'application/json; charset=utf-8',
-          body: { job_uuid: job_uuid }.to_json,
-        }
       end
     end
   end

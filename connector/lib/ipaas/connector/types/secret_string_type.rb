@@ -13,6 +13,9 @@ module IPaaS
             return nil if resolved_value.nil?
             return resolved_value if resolved_value.is_a?(ruby_class)
 
+            hashed = resolved_value.is_a?(IPaaS::Encryption::HashedCredential)
+            return resolved_value if hashed && resolved_value.present?
+
             ruby_class.new(resolved_value.to_s, context.try(:encryptor))
           end
 

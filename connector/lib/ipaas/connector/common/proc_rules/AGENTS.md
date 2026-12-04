@@ -17,6 +17,8 @@ Especially important to review and highlight are edits to:
 - `ValidMethodsRule::SOLUTION_METHODS` — the only methods `solution` may be used to call
 - `ClassCallContext` — the positions a `.class` or `solution` value may take
 - `ProcHelper::TARGET_RUBY_VERSION`
+- `ProcHelper::PARSER_ENGINE` — which rubocop-ast engine builds the AST every rule walks; parse only
+  through `ProcHelper.processed_source`, so the gem's default never decides it
 - `ProcHelper::MAX_SOURCE_BYTES` and `Connector::MAX_SOURCE_FILE_BYTES` — both refuse before
   any parse, and are what keeps iPaaS from having to process too large content
 - `ProcHelper::MAX_NESTING_DEPTH` — a source over it is refused before any rule sees it, thereby

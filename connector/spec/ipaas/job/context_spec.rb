@@ -33,6 +33,11 @@ describe IPaaS::Job::Context do
       context.log('foo %<bar>s', { bar: 'bie' }.with_indifferent_access)
     end
 
+    it 'should log Windows-1252 and non-ASCII UTF-8 values together as UTF-8' do
+      expect_any_instance_of(Logger).to receive(:info).with('Größe: Müller €')
+      context.log('%<header>s: %<body>s', { header: 'Größe', body: 'Müller €'.encode('Windows-1252') })
+    end
+
     it 'returns nothing of what the logger returns' do
       context.logger = instance_double(Logger, info: Object.new)
 

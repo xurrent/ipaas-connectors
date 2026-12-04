@@ -61,8 +61,11 @@ describe IPaaS::Connector::Authentication::Inbound::OAuth2ClientCredentials::Ver
       # Use the public key as an HMAC secret — alg=HS256 confusion attack
       public_pem = private_key.public_key.to_pem
       evil_payload = { iss: base_url, aud: audience, exp: Time.now.to_i + 600 }
-      evil_token = JWT.encode(evil_payload, public_pem, 'HS256')
-      expect { verifier.verify!(evil_token, account_id, solution_uuid, connection_uuid) }.to raise_error(IPaaS::Error)
+      signing_input = [{ alg: 'HS256', typ: 'JWT' }, evil_payload].map { JWT::Base64.url_encode(it.to_json) }.join('.')
+      signature = OpenSSL::HMAC.digest('SHA256', public_pem, signing_input)
+      evil_token = "#{signing_input}.#{JWT::Base64.url_encode(signature)}"
+      expect { verifier.verify!(evil_token, account_id, solution_uuid, connection_uuid) }
+        .to raise_error(IPaaS::Error, /algorithm/)
     end
 
     it 'rejects an unsigned (alg=none) token' do

@@ -1415,6 +1415,25 @@ describe IPaaS::Connector::Runbook do
     end
   end
 
+  describe '#rename_output_schema_reference' do
+    it 'renames the branch of the step in the procs of every action' do
+      runbook = IPaaS::Connector::Runbook.new(SecureRandom.uuid_v7)
+      actions = %w[match-country country-case-belgium].map { |reference| IPaaS::Connector::Action.new(reference) }
+      actions.each_with_index do |action, index|
+        action.input_mapping = [IPaaS::Connector::Mapping::FieldMapping.parse(
+          { field_id: :"text_#{index}", proc: "action_output('match-country', output_schema_reference: 'Belgium')" }
+        )]
+      end
+      runbook.actions = actions
+
+      runbook.rename_output_schema_reference('match-country', 'Belgium', 'Belgique')
+
+      expect(actions.map { |action| action.input_mapping.first.proc }).to all(
+        eq("action_output('match-country', output_schema_reference: 'Belgique')")
+      )
+    end
+  end
+
   describe '#rename_runbook_variable' do
     it 'saves, without validation, each connection of solution.connections that references the variable' do
       runbook = IPaaS::Connector::Runbook.new(SecureRandom.uuid_v7)

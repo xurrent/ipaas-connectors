@@ -245,6 +245,15 @@ module IPaaS
       alias reference_without_update= reference=
       alias reference= reference_with_update=
 
+      def update_output_schema_reference(action_reference, schema_reference_was, new_schema_reference)
+        updated = false
+        input_mapping.each do |mapping|
+          updated |= mapping.update_output_schema_reference(action_reference, schema_reference_was,
+                                                            new_schema_reference)
+        end
+        updated
+      end
+
       def update_action_reference(reference_was, new_reference)
         updated = false
         if predecessor_action_reference == reference_was

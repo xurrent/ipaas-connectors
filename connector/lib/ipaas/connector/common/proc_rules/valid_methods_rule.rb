@@ -67,6 +67,7 @@ module IPaaS
             :match,
             :to_sym,
             :downcase,
+            :encode,
             :downcase!,
             :upcase,
             :upcase!,

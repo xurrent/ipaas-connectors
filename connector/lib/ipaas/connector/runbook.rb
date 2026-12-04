@@ -16,6 +16,7 @@ module IPaaS
       include IPaaS::Job::Encryption
 
       ACTION_STORE_KEY_SEPARATOR = IPaaS::Connector::Action::EXCLUDED_REFERENCE_CHARACTER
+      TRIGGER_OUTPUT_KEY = 'trigger_output'.freeze
 
       attr_accessor :solution
       delegate :account_id, :version, to: :solution, allow_nil: true
@@ -139,11 +140,11 @@ module IPaaS
       end
 
       def trigger_output
-        job_state.read('trigger_output')
+        job_state.read(TRIGGER_OUTPUT_KEY)
       end
 
       def store_trigger_output(value)
-        job_state.write('trigger_output', value)
+        job_state.write(TRIGGER_OUTPUT_KEY, value)
       end
 
       def job_context_identifier
@@ -182,6 +183,12 @@ module IPaaS
         update_actions_runbook_variable(id_was, new_id)
         update_connections_runbook_variable(id_was, new_id)
         update_test_cases_runbook_variable(id_was, new_id)
+      end
+
+      def rename_output_schema_reference(action_reference, schema_reference_was, new_schema_reference)
+        actions.each do |action|
+          action.update_output_schema_reference(action_reference, schema_reference_was, new_schema_reference)
+        end
       end
 
       def store_action_iteration_state(action_reference, value)

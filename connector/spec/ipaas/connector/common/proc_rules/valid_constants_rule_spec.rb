@@ -117,8 +117,7 @@ describe IPaaS::Connector::Common::ProcRules::ValidConstantsRule do
     uses = []
     sink = on_invalid == :collect ? ->(message) { errors << message } : on_invalid
     rule = described_class.new(nil, on_invalid: sink, procedure: procedure, on_use: ->(use) { uses << use })
-    target = IPaaS::Connector::Common::ProcHelper::TARGET_RUBY_VERSION
-    RuboCop::AST::ProcessedSource.new(source, target).ast.each_node { |node| rule.process(node) }
+    IPaaS::Connector::Common::ProcHelper.processed_source(source).ast.each_node { |node| rule.process(node) }
     [errors, uses]
   end
 
@@ -192,6 +191,7 @@ describe IPaaS::Connector::Common::ProcRules::ValidConstantsRule do
       'helpers.kind_of?(Time)',
       'begin; 1; rescue ArgumentError, StandardError; 2; end',
       'begin; 1; rescue ::TypeError; 2; end',
+      'begin; 1; rescue IPaaS::Job::LockLimitExceeded; 2; end',
       'begin; 1; rescue ArgumentError => e; e; end',
       'begin; 1; rescue StandardError; [1]; end',
       'ActiveSupport::SecurityUtils.secure_compare("a", "b")',

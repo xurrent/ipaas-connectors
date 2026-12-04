@@ -2,7 +2,7 @@ require 'spec_helper'
 
 describe IPaaS::Connector::Common::ProcRules::ClassCallContext do
   def class_nodes(source)
-    ast = RuboCop::AST::ProcessedSource.new(source, IPaaS::Connector::Common::ProcHelper::TARGET_RUBY_VERSION).ast
+    ast = IPaaS::Connector::Common::ProcHelper.processed_source(source).ast
     ast.each_node(:send, :csend, :block_pass).select do |node|
       node.block_pass_type? ? node.children.first&.value == :class : node.method?(:class)
     end
@@ -59,8 +59,8 @@ describe IPaaS::Connector::Common::ProcRules::ClassCallContext do
       'solution' => [:returned, nil],
     }.each do |source, (context, method_name)|
       it "places the solution send in #{source} as #{[context, method_name].compact.join(' ')}" do
-        node = RuboCop::AST::ProcessedSource.new(source, IPaaS::Connector::Common::ProcHelper::TARGET_RUBY_VERSION)
-                                            .ast.each_node(:send).find { |n| n.method?(:solution) }
+        node = IPaaS::Connector::Common::ProcHelper.processed_source(source).ast
+                                                   .each_node(:send).find { |n| n.method?(:solution) }
         expect(described_class.of(node).first(2)).to eq([context, method_name])
       end
     end

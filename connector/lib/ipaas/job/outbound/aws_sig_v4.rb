@@ -15,6 +15,7 @@ module IPaaS
         AWS_SESSION_DURATION_SECONDS = 3600
         AWS_CACHE_BUFFER_SECONDS = 300
         AWS_MIN_CACHE_SECONDS = 60
+        AWS_REGION_PATTERN = /\A[a-z]+(?:-[a-z]+)+-\d+\z/
 
         mattr_accessor :credentials_provider, instance_accessor: false
 
@@ -167,6 +168,7 @@ module IPaaS
         end
 
         def retrieve_role_credentials(role_arn, external_id, region, session_name)
+          validate_aws_region!(region)
           platform_creds = validate_aws_credential_present!
 
           response = call_aws('STS') do
@@ -200,6 +202,10 @@ module IPaaS
                   'AWS_SECRET_ACCESS_KEY environment variables, or ensure the ECS task has an IAM task role attached.'
           end
           platform_creds
+        end
+
+        def validate_aws_region!(region)
+          raise IPaaS::Error, "Invalid AWS region: #{region.inspect}" unless AWS_REGION_PATTERN.match?(region.to_s)
         end
 
         def sts_url(external_id, region, role_arn, session_name)

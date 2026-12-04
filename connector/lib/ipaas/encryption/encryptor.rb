@@ -8,12 +8,11 @@ module IPaaS
       end
 
       def encrypt(plaintext)
-        return plaintext if plaintext.blank?
+        encrypt_all([plaintext]).first
+      end
 
-        drk = prepare_data_row_key
-        encrypted_data = Cipher.new(drk.secret).encrypt(plaintext)
-        drk.secret = nil
-        DataRowRecord.new(key: drk, data: encrypted_data).serialize
+      def encrypt_all(plaintexts)
+        plaintexts.map { |plaintext| encrypt_one(plaintext) }
       end
 
       def decrypt(encrypted_data)
@@ -34,6 +33,17 @@ module IPaaS
         drk.encrypted_key = Cipher.new(mk.secret).encrypt(drk.secret)
         drk.parent_key_identifier = mk.identifier
         drk
+      end
+
+      private
+
+      def encrypt_one(plaintext)
+        return plaintext if plaintext.blank?
+
+        drk = prepare_data_row_key
+        encrypted_data = Cipher.new(drk.secret).encrypt(plaintext)
+        drk.secret = nil
+        DataRowRecord.new(key: drk, data: encrypted_data).serialize
       end
     end
   end

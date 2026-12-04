@@ -31,6 +31,65 @@ describe IPaaS::Connector::Trigger do
     end
   end
 
+  context 'with a hashed credential that the parse function reads from the inbound connection' do
+    let(:connector) do
+      IPaaS::Connector::Connector.new('hashed-credential-parse-connector') do
+        inbound_connection do
+          config_schema do
+            field :password, 'Password', :secret_string
+          end
+          validate do |_request|
+            true
+          end
+        end
+
+        trigger 'hashed-credential-parse-trigger' do
+          name 'Password checked while parsing'
+
+          output_schema 'hashed-credential-parse-output' do
+            field :checked, 'Checked', :boolean
+          end
+
+          parse do |_request|
+            decrypt_secret_string(inbound_connection.config[:password])
+            { checked: true }
+          end
+        end
+      end
+    end
+    let(:inbound_connection) do
+      IPaaS::Connector::Connection.parse(
+        {
+          uuid: 'hashed-credential-parse-inbound',
+          direction: 'inbound',
+          name: 'hashed credential inbound',
+          connector: { uuid: connector.uuid },
+          config_mapping: [{ field_id: 'password', variable: 'credential_variable' }],
+        },
+        resolve: false,
+      ).tap do |connection|
+        credential = IPaaS::Encryption::HashedCredential.derive('a plaintext of at least 22 characters')
+        connection.solution = double(environment: { credential_variable: credential })
+      end
+    end
+    let(:trigger) do
+      IPaaS::Connector::Trigger.parse(
+        runbook,
+        {
+          inbound_connection: { uuid: inbound_connection.uuid },
+          trigger_template: { uuid: connector.trigger('hashed-credential-parse-trigger').uuid },
+        },
+      )
+    end
+
+    it 'fails the job with a setup refusal' do
+      expect { trigger.parse_request(request_double) }.to raise_error(
+        IPaaS::Job::FailJob,
+        'The inbound connection is set up incorrectly. Decrypting a hashed credential is not allowed.',
+      )
+    end
+  end
+
   context 'when updating output fields in config after_update hook' do
     let(:connector) do
       IPaaS::Connector::Connector.new('unique-connector-id') do
@@ -356,6 +415,31 @@ describe IPaaS::Connector::Trigger do
           body: ' ',
           headers: { 'content-type': 'text/plain; charset=utf-8' }.with_indifferent_access,
         })
+      end
+    end
+
+    context 'default_response' do
+      let(:response_headers) { Rack::Headers.new.merge!('X-Request-Id' => 'abc') }
+
+      let(:without_job) do
+        { status: 200, body: ' ',
+          headers: { 'x-request-id' => 'abc', 'content-type' => 'text/plain; charset=utf-8' }.with_indifferent_access, }
+      end
+
+      it 'answers a JSON body naming the job and its uuid header, keeping the response headers' do
+        expect(IPaaS::Connector::Trigger.default_response('3', response_headers)).to eq(
+          status: 200, body: '{"job_uuid":"3"}',
+          headers: { 'x-request-id' => 'abc', 'x-job-uuid' => '3',
+                     'content-type' => 'application/json; charset=utf-8', }.with_indifferent_access
+        )
+      end
+
+      it 'answers a blank text body without a job, keeping the response headers' do
+        expect(IPaaS::Connector::Trigger.default_response(nil, response_headers)).to eq(without_job)
+      end
+
+      it 'answers a blank job uuid from the prepared default response as no job' do
+        expect(trigger.prepare_default_response({ job_uuid: '' }, response_headers)).to eq(without_job)
       end
     end
 

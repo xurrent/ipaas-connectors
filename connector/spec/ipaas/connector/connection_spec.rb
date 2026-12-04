@@ -176,6 +176,132 @@ describe IPaaS::Connector::Connection do
           connection.validate_request(request)
         end.not_to raise_error
       end
+
+      context 'with a hashed credential mapped to an auth setting' do
+        let(:auth_connector) do
+          IPaaS::Connector::Connector.new('hashed-credential-auth-connector') do
+            inbound_connection do
+              api_key_validator
+              basic_auth_validator
+            end
+          end
+        end
+        let(:auth_connection) do
+          IPaaS::Connector::Connection.parse(
+            {
+              direction: 'inbound',
+              name: 'hashed credential connection',
+              connector: { uuid: auth_connector.uuid },
+              config_mapping: config_mapping,
+            },
+            resolve: false,
+          ).tap do |connection|
+            credential = IPaaS::Encryption::HashedCredential.derive('a plaintext of at least 22 characters')
+            connection.solution = double(environment: { credential_variable: credential })
+          end
+        end
+        let(:request) do
+          headers = { 'HTTP_AUTHORIZATION' => "Basic #{Base64.strict_encode64('john:secret')}" }
+          Rack::Request.new(Rack::MockRequest.env_for('https://ipaas.xurrent.com/example', headers))
+        end
+        let(:refusal) { "The inbound connection is set up incorrectly. #{reason}" }
+        let(:group_reason) { "Reading a hashed credential with '[]' is not allowed." }
+
+        context 'for the whole API key group' do
+          let(:config_mapping) { [{ field_id: 'api_key', variable: 'credential_variable' }] }
+          let(:reason) { group_reason }
+
+          it 'fails the job with a setup refusal' do
+            expect { auth_connection.validate_request(request) }.to raise_error(IPaaS::Job::FailJob, refusal)
+          end
+        end
+
+        context 'for the whole basic auth group' do
+          let(:config_mapping) { [{ field_id: 'basic_auth', variable: 'credential_variable' }] }
+          let(:reason) { group_reason }
+
+          it 'fails the job with a setup refusal' do
+            expect { auth_connection.validate_request(request) }.to raise_error(IPaaS::Job::FailJob, refusal)
+          end
+        end
+
+        context 'for the basic auth password' do
+          let(:config_mapping) do
+            [{
+              field_id: 'basic_auth',
+              nested: [
+                { field_id: 'username', fixed: 'john' },
+                { field_id: 'password', variable: 'credential_variable' },
+              ],
+            }]
+          end
+          let(:reason) { 'Decrypting a hashed credential is not allowed.' }
+
+          it 'fails the job with a setup refusal' do
+            expect { auth_connection.validate_request(request) }.to raise_error(IPaaS::Job::FailJob, refusal)
+          end
+
+          it 'flags the mapping as a type mismatch' do
+            mismatch = "Type of field 'password' invalid, expected IPaaS::Encryption::SecretString found " \
+                       'IPaaS::Encryption::HashedCredential.'
+
+            expect(auth_connection).not_to be_valid
+            expect(auth_connection.errors[:config_mapping]).to include(a_string_including(mismatch))
+          end
+        end
+
+        context 'for a secret the connector checks in its own validate' do
+          let(:signature_connector) do
+            IPaaS::Connector::Connector.new('hashed-credential-signature-connector') do
+              inbound_connection do
+                config_schema do
+                  field :webhook_secret, 'Webhook secret', :secret_string, visibility: 'optional'
+                end
+                validate do |request|
+                  secret = config[:webhook_secret]
+                  next if secret.blank?
+
+                  signature = request.headers['X-Signature']
+                  fail_job!('Missing signature.') if signature.blank?
+                  fail_job!('Invalid signature.') unless signature == decrypt_secret_string(secret)
+                end
+              end
+            end
+          end
+          let(:signature_connection) do
+            IPaaS::Connector::Connection.parse(
+              {
+                direction: 'inbound',
+                name: 'signature connection',
+                connector: { uuid: signature_connector.uuid },
+                config_mapping: [{ field_id: 'webhook_secret', variable: 'credential_variable' }],
+              },
+              resolve: false,
+            ).tap { |connection| connection.solution = double(environment: { credential_variable: stored_value }) }
+          end
+
+          context 'when the variable holds a hashed credential' do
+            let(:stored_value) { IPaaS::Encryption::HashedCredential.derive('a plaintext of at least 22 characters') }
+            let(:reason) { 'Decrypting a hashed credential is not allowed.' }
+
+            it 'fails the job with a setup refusal' do
+              signed = Rack::Request.new(Rack::MockRequest.env_for('https://ipaas.xurrent.com/example',
+                                                                   'HTTP_X_SIGNATURE' => 'any'))
+              expect { signature_connection.validate_request(signed) }.to raise_error(IPaaS::Job::FailJob, refusal)
+            end
+          end
+
+          context 'when the stored value does not read as a hashed credential' do
+            let(:stored_value) { IPaaS::Encryption::HashedCredential.new(salt: nil, hash: nil) }
+
+            it 'still requires the signature' do
+              unsigned = Rack::Request.new(Rack::MockRequest.env_for('https://ipaas.xurrent.com/example'))
+              expect { signature_connection.validate_request(unsigned) }
+                .to raise_error(IPaaS::Job::FailJob, 'Missing signature.')
+            end
+          end
+        end
+      end
     end
 
     it 'should define a self reference' do
@@ -842,6 +968,31 @@ describe IPaaS::Connector::Connection do
 
       expect(connection.connector).to be(other)
       expect(connection.config_schema.connector).to be(owner)
+    end
+  end
+
+  describe 'grouping by configuration' do
+    def parsed(direction, connector_uuid)
+      IPaaS::Connector::Connection.parse({ uuid: "#{direction}_#{connector_uuid}", direction: direction,
+                                           name: 'grouped', connector: { uuid: connector_uuid }, })
+    end
+
+    def grouped
+      bare = IPaaS::Connector::Connector.new('bare-connector-id') { name 'Bare' }
+      [parsed(:inbound, connector.uuid), parsed(:outbound, connector.uuid), parsed(:outbound, bare.uuid)]
+    end
+
+    describe '#configurable?' do
+      it 'is true for a connection whose connector gives it config fields, and false for one with none' do
+        expect(grouped.map(&:configurable?)).to eq([true, true, false])
+      end
+    end
+
+    describe '#inbound_outbound_internal' do
+      it 'groups an inbound connection as inbound, a configurable outbound one as outbound and the other as ' \
+         'internal' do
+        expect(grouped.map(&:inbound_outbound_internal)).to eq([:inbound, :outbound, :internal])
+      end
     end
   end
 

@@ -1,6 +1,6 @@
 require 'spec_helper'
 
-# Two pins that make a Ruby upgrade loud instead of silent. `ProcessedSource` accepts a stale
+# Pins that make a Ruby or rubocop-ast upgrade loud instead of silent. `ProcessedSource` accepts a stale
 # target version without complaint.
 # This spec notices when the interpreter moves past the pinned target and the rules start walking an AST
 # shape they were never reviewed against.
@@ -80,7 +80,7 @@ describe IPaaS::Connector::Common::ProcHelper do
   ].freeze
 
   def processed(source)
-    RuboCop::AST::ProcessedSource.new(source, described_class::TARGET_RUBY_VERSION)
+    described_class.processed_source(source)
   end
 
   def emitted_node_forms
@@ -103,6 +103,12 @@ describe IPaaS::Connector::Common::ProcHelper do
       expect(processed('[1, 2, 3].map { it * 2 }').ast.type).to eq(:itblock)
       expect(described_class.new(nil, '[1, 2, 3].map { it * 2 }')).to be_valid
       expect(described_class.new(nil, "params[:a]\n  || params[:b]")).to be_valid
+    end
+  end
+
+  describe 'the parser engine pin' do
+    it 'parses with the engine the rules were reviewed against, whatever rubocop-ast defaults to' do
+      expect(processed('1').parser_engine).to eq(:parser_prism)
     end
   end
 

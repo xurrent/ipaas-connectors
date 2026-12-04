@@ -63,6 +63,103 @@ describe IPaaS::Connector::Common::ProcHelper do
     end
   end
 
+  context 'output schema reference replacer' do
+    def replacer(schema_reference_was = 'Belgium', new_schema_reference = 'Belgique')
+      IPaaS::Connector::Common::ProcHelper.create_output_schema_ref_replacer(
+        'match-country', schema_reference_was, new_schema_reference
+      )
+    end
+
+    it 'replaces only the named branch of the named step' do
+      replaced = replacer.call(<<~RUBY)
+        action_output('match-country', output_schema_reference: 'Belgium')&.dig(:expression)
+        action_output('other-case', output_schema_reference: 'Belgium')
+        action_output('match-country', output_schema_reference: 'Germany')
+        action_output('match-country')
+      RUBY
+
+      expect(replaced).to eq(<<~RUBY)
+        action_output('match-country', output_schema_reference: 'Belgique')&.dig(:expression)
+        action_output('other-case', output_schema_reference: 'Belgium')
+        action_output('match-country', output_schema_reference: 'Germany')
+        action_output('match-country')
+      RUBY
+    end
+
+    it 'replaces double and mixed quoted references and keeps the separator as written' do
+      replaced = replacer.call(<<~RUBY)
+        action_output("match-country", output_schema_reference: "Belgium")
+        action_output('match-country', output_schema_reference:
+          "Belgium")
+        action_output("match-country",output_schema_reference:'Belgium')
+      RUBY
+
+      expect(replaced).to eq(<<~RUBY)
+        action_output("match-country", output_schema_reference: "Belgique")
+        action_output('match-country', output_schema_reference:
+          "Belgique")
+        action_output("match-country",output_schema_reference:'Belgique')
+      RUBY
+    end
+
+    it 'treats regexp metacharacters in a match text literally' do
+      replaced = replacer('Belgium (BE)', 'Belgique (BE)').call(<<~RUBY)
+        action_output('match-country', output_schema_reference: 'Belgium (BE)')
+        action_output('match-country', output_schema_reference: 'Belgium BE')
+      RUBY
+
+      expect(replaced).to eq(<<~RUBY)
+        action_output('match-country', output_schema_reference: 'Belgique (BE)')
+        action_output('match-country', output_schema_reference: 'Belgium BE')
+      RUBY
+    end
+
+    it 'escapes a new name for the quotes the proc uses, so the proc still parses' do
+      replaced = replacer('Fix', %q(Won't fix "#{now}" C:\\)).call(<<~RUBY)
+        action_output('match-country', output_schema_reference: 'Fix')
+        action_output("match-country", output_schema_reference: "Fix")
+      RUBY
+
+      expect(replaced).to eq(<<~'RUBY')
+        action_output('match-country', output_schema_reference: 'Won\'t fix "#{now}" C:\\')
+        action_output("match-country", output_schema_reference: "Won't fix \"\#{now}\" C:\\")
+      RUBY
+      expect(Prism.parse(replaced)).to be_success
+    end
+
+    it 'finds a name that an earlier rename escaped, in both quote styles' do
+      procs = <<~RUBY
+        action_output('match-country', output_schema_reference: 'Fix')
+        action_output("match-country", output_schema_reference: "Fix")
+      RUBY
+
+      once = replacer('Fix', %(Won't say "hi")).call(procs)
+      twice = replacer(%(Won't say "hi"), 'Done').call(once)
+
+      expect(twice).to eq(<<~RUBY)
+        action_output('match-country', output_schema_reference: 'Done')
+        action_output("match-country", output_schema_reference: "Done")
+      RUBY
+    end
+
+    it 'keeps a backslash in a name as the designer writes it' do
+      replaced = replacer('DOMAIN\\ops', 'DOMAIN\\sre').call(<<~'RUBY')
+        action_output('match-country', output_schema_reference: 'DOMAIN\ops')
+      RUBY
+
+      expect(replaced).to eq(<<~'RUBY')
+        action_output('match-country', output_schema_reference: 'DOMAIN\sre')
+      RUBY
+    end
+
+    it 'treats regexp metacharacters in a step reference literally' do
+      replacer = IPaaS::Connector::Common::ProcHelper.create_output_schema_ref_replacer('case.1', 'Belgium', 'Belgique')
+
+      expect(replacer.call("action_output('case-1', output_schema_reference: 'Belgium')"))
+        .to eq("action_output('case-1', output_schema_reference: 'Belgium')")
+    end
+  end
+
   context 'recursion guard' do
     after { Thread.current[:executing_procs] = [] }
 
@@ -264,6 +361,20 @@ describe IPaaS::Connector::Common::ProcHelper do
     it 'should execute proc with params' do
       helper = IPaaS::Connector::Common::ProcHelper.new(Object.new, '->(n) { n * 2 }')
       expect(helper.execute(4)).to eq(8)
+    end
+
+    it 'should convert text to ISO-8859-1 with encode' do
+      helper = described_class.new(Object.new, "'Müller'.encode('ISO-8859-1')")
+      expect(helper.valid?).to be(true)
+      text = helper.execute
+      expect([text.encoding, text.unpack1('H*')]).to eq([Encoding::ISO_8859_1, '4dfc6c6c6572'])
+    end
+
+    it 'should convert text with a euro sign to Windows-1252 with encode' do
+      helper = described_class.new(Object.new, "'Müller €'.encode('Windows-1252')")
+      expect(helper.valid?).to be(true)
+      text = helper.execute
+      expect([text.encoding, text.unpack1('H*')]).to eq([Encoding::Windows_1252, '4dfc6c6c65722080'])
     end
 
     it 'should pass a single false param to the proc' do

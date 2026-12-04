@@ -85,6 +85,13 @@ describe IPaaS::Connector::Authentication::Inbound::ApiKey do
       connection.validate_request(request)
     end
 
+    it 'fails the job when no value is configured, also for a request that sends no key' do
+      connection.config[:api_key][:key] = 'other_field'
+      connection.config[:api_key][:value] = nil
+      expect(connection).to receive(:fail_job!).with('Invalid or missing API key.')
+      connection.validate_request(request)
+    end
+
     it 'should accept an api key in the query parameters' do
       connection.config[:api_key][:placement] = 'Query'
       connection.config[:api_key][:key] = 'baz'

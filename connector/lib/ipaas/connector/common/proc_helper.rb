@@ -13,6 +13,9 @@ module IPaaS
         # Change it only after a thorough review of its impact.
         TARGET_RUBY_VERSION = 4.0
 
+        # rubocop-ast's own :prism builder is experimental; the proc rules are proven against this one.
+        PARSER_ENGINE = :parser_prism
+
         # Upper bound on how deeply procs may nest during a single resolution.
         # A proc whose value depends on itself (e.g. a config field that reads
         # `config`) re-enters proc execution without bound and, uncapped, exhausts
@@ -89,6 +92,37 @@ module IPaaS
             proc.scan(ACTION_OUTPUT_REGEX)
                 .map(&:compact)
                 .flatten
+          end
+
+          def create_output_schema_ref_replacer(action_reference, schema_reference_was, new_schema_reference)
+            replace_regex = output_schema_ref_regex(action_reference, schema_reference_was)
+            ->(proc) do
+              proc.gsub(replace_regex) do
+                prefix, single_quote, double_quote = ::Regexp.last_match.values_at(1, 3, 4)
+                quote = single_quote || double_quote
+                "#{prefix}#{quote}#{string_literal_body(new_schema_reference, quote)}#{quote}"
+              end
+            end
+          end
+
+          def output_schema_ref_regex(action_reference, schema_reference_was)
+            single_quoted = literal_spellings(schema_reference_was, "'")
+            double_quoted = literal_spellings(schema_reference_was, '"')
+            Regexp.new(
+              "(action_output\\(([\"'])#{Regexp.escape(action_reference)}\\2,\\s*output_schema_reference:\\s*)" \
+              "(?:(')#{single_quoted}'|(\")#{double_quoted}\")"
+            )
+          end
+
+          def literal_spellings(text, quote)
+            spellings = [text, string_literal_body(text, quote)].uniq
+            "(?:#{spellings.map { |spelling| Regexp.escape(spelling) }.join('|')})"
+          end
+
+          def string_literal_body(text, quote)
+            return text.inspect[1..-2] if quote == '"'
+
+            text.gsub(/\\(?=[\\']|\z)|'/) { |char| "\\#{char}" }
           end
 
           def create_action_ref_replacer(reference_was, new_reference)
@@ -172,6 +206,10 @@ module IPaaS
             unevaluable_reason_of(read_source(source))
           end
 
+          def processed_source(source)
+            RuboCop::AST::ProcessedSource.new(source, TARGET_RUBY_VERSION, parser_engine: PARSER_ENGINE)
+          end
+
           def unevaluable_reason_of(parsed)
             return :unparseable if parsed.tree.nil?
 
@@ -203,7 +241,7 @@ module IPaaS
           end
         end
 
-        private_class_method :depth_exceeded?
+        private_class_method :depth_exceeded?, :output_schema_ref_regex, :literal_spellings, :string_literal_body
 
         cattr_accessor :validated_before do
           Set.new
@@ -446,7 +484,7 @@ module IPaaS
         end
 
         def parse_ast
-          rubocop_source = RuboCop::AST::ProcessedSource.new(source, TARGET_RUBY_VERSION)
+          rubocop_source = self.class.processed_source(source)
           return rubocop_source.ast unless rubocop_source.ast.nil?
 
           # Unparseable source is refused before this, so reaching here means the two parsers

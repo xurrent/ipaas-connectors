@@ -2,8 +2,7 @@ require 'spec_helper'
 
 describe IPaaS::Connector::Common::ProcRules::ValidMethodsRule do
   def process_source(rule, source)
-    target = IPaaS::Connector::Common::ProcHelper::TARGET_RUBY_VERSION
-    RuboCop::AST::ProcessedSource.new(source, target).ast.each_node { |node| rule.process(node) }
+    IPaaS::Connector::Common::ProcHelper.processed_source(source).ast.each_node { |node| rule.process(node) }
   end
 
   def errors_for(source)

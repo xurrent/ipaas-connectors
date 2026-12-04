@@ -260,6 +260,30 @@ describe IPaaS::Connector::Mapping::FieldMapping do
     end
   end
 
+  describe '#update_output_schema_reference' do
+    it 'rewrites the procs of nested mappings and reports the update' do
+      mapping = IPaaS::Connector::Mapping::FieldMapping.parse(
+        {
+          field_id: :body,
+          nested: [{ field_id: :text, proc: "action_output('match-country', output_schema_reference: 'Belgium')" }],
+        }
+      )
+
+      updated = mapping.update_output_schema_reference('match-country', 'Belgium', 'Belgique')
+
+      expect(updated).to be_truthy
+      expect(mapping.nested.first.proc).to eq("action_output('match-country', output_schema_reference: 'Belgique')")
+    end
+
+    it 'reports no update when no proc names the branch' do
+      mapping = IPaaS::Connector::Mapping::FieldMapping.parse(
+        { field_id: :text, proc: "action_output('match-country', output_schema_reference: 'Germany')" }
+      )
+
+      expect(mapping.update_output_schema_reference('match-country', 'Belgium', 'Belgique')).to be_falsey
+    end
+  end
+
   describe '#update_runbook_variable' do
     let(:runbook_variable_field_def) do
       double('FieldDefinition', type: :runbook_variable)

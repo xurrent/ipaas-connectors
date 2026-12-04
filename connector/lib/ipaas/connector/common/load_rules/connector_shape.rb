@@ -101,7 +101,7 @@ module IPaaS
             # code. The bound above consults a different parser, which accepts bytes this one
             # refuses, so the distinction has to be made here or a rejected source is reported as
             # holding no definition.
-            parsed = RuboCop::AST::ProcessedSource.new(@source, ProcHelper::TARGET_RUBY_VERSION)
+            parsed = ProcHelper.processed_source(@source)
             return Outcome.new(@label, [], :unparseable) unless parsed.valid_syntax?
 
             ast = parsed.ast

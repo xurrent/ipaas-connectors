@@ -2,7 +2,7 @@ require 'spec_helper'
 
 describe IPaaS::Connector::Common::LocationKeyword do
   def ast_of(source)
-    RuboCop::AST::ProcessedSource.new(source, IPaaS::Connector::Common::ProcHelper::TARGET_RUBY_VERSION).ast
+    IPaaS::Connector::Common::ProcHelper.processed_source(source).ast
   end
 
   def nodes_of(source)

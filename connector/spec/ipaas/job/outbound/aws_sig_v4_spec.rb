@@ -331,6 +331,46 @@ describe IPaaS::Job::Outbound::AwsSigV4 do
                          'AWS STS call failed (HTTP 403): User is not authorized to perform: sts:AssumeRole')
     end
 
+    it 'raises an invalid region error, without calling STS or caching, for a region that is not an AWS region name' do
+      expect(connection).not_to receive(:cache_write)
+      invalid = ['us-east-1.example.com', 'example.com/', 'US-EAST-1', 'us-east', "us-east-1\n",
+                 "example.com/\nus-east-1", 's3-external-1', 'us-east.s-1', 'us-1', '', nil,]
+
+      invalid.each do |region|
+        expect do
+          connection.aws_credentials_for_role('arn:aws:iam::123456789012:role/TestRole', 'test-external-id', region)
+        end.to raise_error(IPaaS::Error, "Invalid AWS region: #{region.inspect}")
+      end
+
+      expect(a_request(:any, //)).not_to have_been_made
+    end
+
+    it 'assumes the role for three- and four-part commercial and GovCloud region names' do
+      stub_request(:get, %r{\Ahttps://sts\.[a-z0-9-]+\.amazonaws\.com/})
+        .to_return(status: 200, body: sts_response_xml)
+      regions = %w[us-gov-west-1 ap-southeast-7 il-central-1]
+
+      access_key_ids = regions.map do |region|
+        connection.aws_credentials_for_role('arn:aws:iam::123456789012:role/TestRole', 'test-external-id',
+                                            region)[:access_key_id]
+      end
+
+      expect(access_key_ids).to eq(['ASIAIOSFODNN7EXAMPLE'] * regions.size)
+      regions.each do |region|
+        expect(a_request(:get, %r{\Ahttps://sts\.#{region}\.amazonaws\.com/})).to have_been_made.once
+      end
+    end
+
+    it 'lets region names of the other AWS partitions past the region check' do
+      stub_request(:get, /amazonaws/).to_return(status: 403, body: '<Error><Code>AccessDenied</Code></Error>')
+
+      %w[eusc-de-east-1 us-isob-east-1 cn-north-1].each do |region|
+        expect do
+          connection.aws_credentials_for_role('arn:aws:iam::123456789012:role/TestRole', 'test-external-id', region)
+        end.to raise_error(IPaaS::Error, 'AWS STS call failed (HTTP 403): AccessDenied')
+      end
+    end
+
     it 'raises error when credentials are incomplete' do
       incomplete_xml = <<~XML
         <?xml version="1.0" encoding="UTF-8"?>
@@ -410,6 +450,17 @@ describe IPaaS::Job::Outbound::AwsSigV4 do
         expect { assume_role }.to raise_error(IPaaS::Error, not_configured)
         expect(log.string).to eq('')
         expect(WebMock).not_to have_requested(:get, /sts\.us-east-1\.amazonaws\.com/)
+      end
+
+      it 'rejects an invalid region without asking the provider for credentials' do
+        provider = double(:provider, credentials: provider_credentials)
+        IPaaS::Job::Outbound::AwsSigV4.credentials_provider = provider
+
+        expect do
+          connection.aws_credentials_for_role('arn:aws:iam::123456789012:role/TestRole', 'test-external-id',
+                                              'example.com/')
+        end.to raise_error(IPaaS::Error, 'Invalid AWS region: "example.com/"')
+        expect(provider).not_to have_received(:credentials)
       end
 
       it "signs the STS call with a provider's credentials" do

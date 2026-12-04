@@ -17,6 +17,7 @@ module IPaaS
       end
 
       def decrypt_secret_string(secret_string)
+        refuse_hashed_credential!(secret_string)
         unless secret_string.is_a?(IPaaS::Encryption::SecretString)
           secret_string = IPaaS::Encryption::SecretString.new(secret_string, encryptor)
         end
@@ -29,15 +30,28 @@ module IPaaS
 
       private
 
+      def refuse_hashed_credential!(value)
+        return unless value.is_a?(IPaaS::Encryption::HashedCredential)
+
+        raise IPaaS::Encryption::Errors::InvalidHashedCredential, 'Decrypting a hashed credential is not allowed.'
+      end
+
       def hash_with_encrypted_secrets(value, schema)
+        pending = []
+        hash_with_secret_placeholders(value, schema, pending)
+        encrypt_pending(pending)
+        value
+      end
+
+      def hash_with_secret_placeholders(value, schema, pending)
         return value unless value.is_a?(Hash)
 
         value.each do |key, v|
           field = schema.field(key)
           next unless field
 
-          encrypted = field_with_encrypted_secrets(v, field)
-          store_unconverted(value, key, encrypted) unless encrypted.equal?(v)
+          placed = field_with_secret_placeholders(v, field, pending)
+          store_unconverted(value, key, placed) unless placed.equal?(v)
         end
       end
 
@@ -51,30 +65,43 @@ module IPaaS
         @encryptor ||= IPaaS::Encryption::Encryptor.new
       end
 
-      def array_with_encrypted_secrets(values, field)
+      def array_with_secret_placeholders(values, field, pending)
         return values unless values.is_a?(Array)
 
         values.map do |value|
           if field.type == :nested
-            hash_with_encrypted_secrets(value, field)
+            hash_with_secret_placeholders(value, field, pending)
           elsif field.type == :secret_string
-            IPaaS::Encryption::SecretString.encrypt(encryptor, value)
+            secret_placeholder(value, pending)
           else
             value
           end
         end
       end
 
-      def field_with_encrypted_secrets(value, field)
+      def field_with_secret_placeholders(value, field, pending)
         if field.array
-          array_with_encrypted_secrets(value, field)
+          array_with_secret_placeholders(value, field, pending)
         elsif field.type == :nested
-          hash_with_encrypted_secrets(value, field)
+          hash_with_secret_placeholders(value, field, pending)
         elsif field.type == :secret_string
-          IPaaS::Encryption::SecretString.encrypt(encryptor, value)
+          secret_placeholder(value, pending)
         else
           value
         end
+      end
+
+      def secret_placeholder(value, pending)
+        return value if value.is_a?(IPaaS::Encryption::SecretString)
+
+        IPaaS::Encryption::SecretString.new(nil, encryptor).tap { |secret| pending << [secret, value] }
+      end
+
+      def encrypt_pending(pending)
+        return if pending.empty?
+
+        ciphertexts = encryptor.encrypt_all(pending.map(&:last))
+        pending.zip(ciphertexts) { |(secret, _plaintext), ciphertext| secret.encrypted = ciphertext }
       end
     end
   end

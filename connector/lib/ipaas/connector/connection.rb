@@ -8,6 +8,7 @@ module IPaaS
       extend IPaaS::Connector::Common::ProcRules::ProcSafe
 
       CONFIG_TESTER_STATUSES = [:success, :failed, :error].freeze
+      INCORRECT_SETUP_MESSAGE = 'The inbound connection is set up incorrectly.'.freeze
 
       proc_safe :setup_info, :config_tester
 
@@ -108,6 +109,10 @@ module IPaaS
         configurable? ? :outbound : :internal
       end
 
+      def configurable?
+        config_schema.fields.any?
+      end
+
       def validate_request(request)
         return unless inbound? && connection_definition
 
@@ -115,6 +120,8 @@ module IPaaS
           IPaaS::Connector::Authentication::Inbound.module(validator).validate_request(self, request)
         end
         connection_definition.call_function(:validate, self, request)
+      rescue IPaaS::Encryption::Errors::InvalidHashedCredential => e
+        fail_job!("#{INCORRECT_SETUP_MESSAGE} #{e.message}")
       end
 
       def authenticate_request(request)

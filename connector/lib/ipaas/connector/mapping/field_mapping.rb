@@ -19,6 +19,16 @@ module IPaaS
           end
         end
 
+        def update_output_schema_reference(proc_container, action_reference, schema_reference_was, new_schema_reference)
+          replacer = IPaaS::Connector::Common::ProcHelper.create_output_schema_ref_replacer(
+            action_reference, schema_reference_was, new_schema_reference
+          )
+          proc_container.visit_procs(false) do |_path, mapping, already_updated, proc|
+            mapping.proc = replacer.call(proc)
+            already_updated || (mapping.proc != proc)
+          end
+        end
+
         def update_runbook_variable(proc_container, id_was, new_id)
           replacer = IPaaS::Connector::Common::ProcHelper.create_runbook_variable_replacer(id_was, new_id)
           proc_container.visit_procs(false) do |_path, mapping, already_updated, proc|
@@ -112,6 +122,9 @@ module IPaaS
         include IPaaS::Connector::Common::Model
         include IPaaS::Connector::Common::ProcContainer
 
+        LEAF_MAPPING_TYPES = [:fixed, :proc, :variable, :runbook_variable].freeze
+        MAPPING_TYPES = [*LEAF_MAPPING_TYPES, :nested].freeze
+
         attribute :field_id, required: true, type: Symbol
         attribute :fixed, type: Object
         attribute :nested, type: [FieldMapping]
@@ -159,24 +172,22 @@ module IPaaS
           def copy_field_mapping_values(field_mapping, hash)
             field_mapping.field_id = IPaaS::Connector::Common::UnresolvedNode.symbolize(hash[:field_id])
             field_mapping.nested = parse(hash[:nested]) if hash[:nested].present?
-            [:fixed, :proc, :variable, :runbook_variable].each do |key|
+            LEAF_MAPPING_TYPES.each do |key|
               field_mapping.send(:"#{key}=", hash[key])
             end
           end
         end
 
         def to_h_ref
-          IPaaS::Connector::Common::Serializer.to_h(self,
-                                                    :field_id,
-                                                    :fixed,
-                                                    :proc,
-                                                    :variable,
-                                                    :runbook_variable,
-                                                    :nested)
+          IPaaS::Connector::Common::Serializer.to_h(self, :field_id, *MAPPING_TYPES)
         end
 
         def update_action_reference(reference_was, new_reference)
           Mapping.update_action_reference(self, reference_was, new_reference)
+        end
+
+        def update_output_schema_reference(action_reference, schema_reference_was, new_schema_reference)
+          Mapping.update_output_schema_reference(self, action_reference, schema_reference_was, new_schema_reference)
         end
 
         def update_runbook_variable(id_was, new_id)

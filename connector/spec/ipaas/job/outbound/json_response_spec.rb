@@ -13,6 +13,10 @@ describe IPaaS::Job::Outbound::JsonResponse do
       expect(result).to eq('key' => 'value')
     end
 
+    it 'keeps the last value of a key the response repeats' do
+      expect(context.parse_json_response('{"key": "first", "key": "last"}')).to eq('key' => 'last')
+    end
+
     it 'raises FailJob with default message for invalid JSON' do
       expect { context.parse_json_response('not json') }
         .to raise_error(IPaaS::Job::FailJob, "Response was not valid JSON: 'not json'")
@@ -27,6 +31,10 @@ describe IPaaS::Job::Outbound::JsonResponse do
   describe 'parse_json_object_or_empty' do
     it 'returns the parsed object of a JSON object' do
       expect(context.parse_json_object_or_empty('{"error": {"code": "E1"}}')).to eq('error' => { 'code' => 'E1' })
+    end
+
+    it 'keeps the error details of a body that repeats a key' do
+      expect(context.parse_json_object_or_empty('{"error": "first", "error": "last"}')).to eq('error' => 'last')
     end
 
     it 'returns an empty hash for a body that is not JSON' do

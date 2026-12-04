@@ -31,7 +31,8 @@ module IPaaS
                           request.params
                         end
             secret = container[api_key_config[:key]]
-            fail_job!('Invalid or missing API key.') unless api_key_config[:value] == secret
+            expected = api_key_config[:value]
+            fail_job!('Invalid or missing API key.') unless expected.present? && expected == secret
           end
         end
 

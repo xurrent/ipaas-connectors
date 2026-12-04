@@ -13,6 +13,13 @@ describe IPaaS::Encryption::Encryptor do
     expect(subject.encrypt(nil)).to eq(nil)
   end
 
+  it 'encrypts a list value by value in its order, reflecting the blanks' do
+    encrypted = subject.encrypt_all(['first', '', nil, 'second'])
+
+    expect(encrypted.values_at(1, 2)).to eq(['', nil])
+    expect(encrypted.values_at(0, 3).map { |ciphertext| subject.decrypt(ciphertext) }).to eq(%w[first second])
+  end
+
   it 'reflects blank when decrypting blanks' do
     expect(subject.decrypt('')).to eq('')
     expect(subject.decrypt(' ')).to eq(' ')

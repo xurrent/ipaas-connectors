@@ -22,6 +22,19 @@ describe IPaaS::Connector::Types::SecretStringType do
       expect(resolved).to be(input_secret)
     end
 
+    it 'should leave hashed credentials untouched' do
+      credential = IPaaS::Encryption::HashedCredential.derive('a plaintext of at least 22 characters')
+
+      expect(subject.resolve(credential)).to be(credential)
+    end
+
+    it 'should wrap a blank hashed credential, so it never reads as an unset secret' do
+      resolved = subject.resolve(IPaaS::Encryption::HashedCredential.new(salt: nil, hash: nil))
+
+      expect(resolved).to be_a(IPaaS::Encryption::SecretString)
+      expect(resolved).to be_present
+    end
+
     it 'should return secret strings' do
       context = double(encryptor: IPaaS::Encryption::Encryptor.new)
       resolved = subject.resolve(make_secret_string('Hello Moon!').to_s, context: context)
@@ -63,7 +76,6 @@ describe IPaaS::Connector::Types::SecretStringType do
       expect(subject.valid?(not_a_drr)).to be_falsey
       expect(subject.valid?(IPaaS::Encryption::SecretString.new(not_a_drr))).to be_falsey
     end
-
     it 'should explain the expected type when invalidating a non-secret' do
       errors = []
       subject.valid?('Hello Moon!', errors)

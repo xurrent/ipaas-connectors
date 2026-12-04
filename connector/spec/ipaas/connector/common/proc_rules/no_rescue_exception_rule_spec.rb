@@ -4,8 +4,7 @@ describe IPaaS::Connector::Common::ProcRules::NoRescueExceptionRule do
   def errors_for(source)
     errors = []
     rule = described_class.new(nil, on_invalid: ->(message) { errors << message })
-    target = IPaaS::Connector::Common::ProcHelper::TARGET_RUBY_VERSION
-    RuboCop::AST::ProcessedSource.new(source, target).ast.each_node { |node| rule.process(node) }
+    IPaaS::Connector::Common::ProcHelper.processed_source(source).ast.each_node { |node| rule.process(node) }
     errors
   end
 
