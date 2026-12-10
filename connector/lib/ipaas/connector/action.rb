@@ -42,6 +42,7 @@ module IPaaS
       validate :predecessor_output_schema_reference_valid?
       validate :input_mapping_valid?
       validate :outbound_connection_valid?
+      validate :reference_lengths_valid?
 
       class << self
         def parse(runbook, action, resolve: true)
@@ -142,6 +143,7 @@ module IPaaS
       #     { schema_reference: <reference>, output: <mapped output> }
       def run(output_proc = -> { self.class.generate_output(self) })
         refresh_input_mapping
+        refuse_references_too_long
         refresh_outbound_connection
 
         log_input(input)
@@ -217,7 +219,7 @@ module IPaaS
       end
 
       def iteration_state
-        runbook&.action_iteration_state(reference)
+        runbook&.action_iteration_state(reference) if nested?
       end
 
       def iteration_state_value(*keys)
@@ -330,6 +332,23 @@ module IPaaS
         return if outbound_connection.valid?
 
         raise IPaaS::Job::FailJob, "Outbound connection invalid: #{outbound_connection.full_error_messages}"
+      end
+
+      def refuse_references_too_long
+        messages = references_too_long_messages
+        raise IPaaS::Job::FailJob, messages.join("\n") if messages.any?
+      end
+
+      def reference_lengths_valid?
+        messages = execution_mode? ? [] : references_too_long_messages
+        messages.each { |message| errors.add(:base, message) }
+      end
+
+      def references_too_long_messages
+        [
+          IPaaS::Connector::Runbook.reference_too_long_message('Action reference', reference),
+          *IPaaS::Connector::Runbook.output_schema_references_too_long_messages(output_schemas),
+        ].compact
       end
 
       def iteration_state_value=(raw_output)
@@ -467,14 +486,20 @@ module IPaaS
           raise InvalidReference, "Action reference must be text: #{new_reference.inspect}"
         end
 
-        if new_reference.match?(REFERENCE_WITH_INVALID_CHARS)
-          raise InvalidReference,
-                "Action reference cannot contain ', \", #{EXCLUDED_REFERENCE_CHARACTER} or \\: #{new_reference}"
-        end
+        malformed = malformed_reference_message(new_reference)
+        raise InvalidReference, malformed if malformed
 
         return unless runbook.actions.map(&:reference).excluding(reference).include?(new_reference)
 
         raise InvalidReference, "Action reference is not unique: #{new_reference}"
+      end
+
+      def malformed_reference_message(new_reference)
+        if new_reference.match?(REFERENCE_WITH_INVALID_CHARS)
+          return "Action reference cannot contain ', \", #{EXCLUDED_REFERENCE_CHARACTER} or \\: #{new_reference}"
+        end
+
+        IPaaS::Connector::Runbook.reference_too_long_message('Action reference', new_reference)
       end
 
       def map_output(output)

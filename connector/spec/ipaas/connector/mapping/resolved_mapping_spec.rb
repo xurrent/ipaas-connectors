@@ -411,6 +411,59 @@ describe IPaaS::Connector::Mapping::ResolvedMapping do
       )
     end
 
+    it 'should mark only the nested entry that is invalid when each entry is mapped on its own' do
+      resolved = resolve_restricted(
+        [
+          { field_id: :foo, fixed: 'valid' },
+          { field_id: :cars, nested: [{ field_id: :name, fixed: 'MV' }, { field_id: :nr, fixed: 33 }] },
+          { field_id: :cars, nested: [{ field_id: :nr, fixed: 22 }] },
+        ]
+      )
+      expect(resolved).not_to be_valid
+      expect(resolved.errors[:base]).to eq(["Nested field 'cars[1]' invalid: Field 'name' is required."])
+      expect(resolved.mapping.second.errors[:base]).to be_empty
+      expect(resolved.mapping.second.nested.first.errors[:base]).to be_empty
+      expect(resolved.mapping.third.errors[:base]).to eq(["Nested field 'cars[1]' invalid: Field 'name' is required."])
+    end
+
+    it 'should mark only the list entry whose item breaks a rule, at its place in the whole list' do
+      schema = IPaaS::Connector::Schema.new('reference') do
+        field :tags, 'Tags', :string, array: true, pattern: /\A[a-z]+\z/
+      end
+      resolved = resolve([{ field_id: :tags, fixed: %w[ok fine] }, { field_id: :tags, fixed: 'NOT OK' }],
+                         schema: schema)
+
+      expect(resolved).not_to be_valid
+      expect(resolved.mapping.map { |mapping| mapping.errors[:base] })
+        .to eq([[], ["Field 'tags[2]' should confirm to pattern /\\A[a-z]+\\z/."]])
+    end
+
+    it 'should mark a fixed list entry only with the errors of its own items' do
+      resolved = resolve_restricted(
+        [
+          { field_id: :foo, fixed: 'valid' },
+          { field_id: :cars, fixed: [{ name: 'MV', nr: 33 }, { name: 'LC', nr: 101 }] },
+          { field_id: :cars, nested: [{ field_id: :nr, fixed: 22 }] },
+        ]
+      )
+      expect(resolved).not_to be_valid
+      expect(resolved.mapping.second.errors[:base])
+        .to eq(["Nested field 'cars[1]' invalid: Field 'nr' should be at most 99."])
+      expect(resolved.mapping.third.errors[:base]).to eq(["Nested field 'cars[2]' invalid: Field 'name' is required."])
+    end
+
+    it 'should mark an error of a field mapped after a list field on that field' do
+      schema = IPaaS::Connector::Schema.new('reference') do
+        field :tags, 'Tags', :string, array: true
+        field :code, 'Code', :string, pattern: /\A[a-z]+\z/
+      end
+      resolved = resolve([{ field_id: :tags, fixed: %w[ok] }, { field_id: :code, fixed: 'BAD' }], schema: schema)
+
+      expect(resolved).not_to be_valid
+      expect(resolved.mapping.map { |mapping| mapping.errors[:base] })
+        .to eq([[], ["Field 'code' should confirm to pattern /\\A[a-z]+\\z/."]])
+    end
+
     it 'should not complain about required dynamically mapped fields in designer mode' do
       resolved = resolve_restricted(
         [
@@ -452,6 +505,57 @@ describe IPaaS::Connector::Mapping::ResolvedMapping do
         resolved = resolve_restricted([{ field_id: :foo, fixed: false }])
         expect(resolved).to be_valid
         expect(resolved[:foo]).to eq(false)
+      end
+    end
+
+    context 'a list that must be mapped' do
+      let(:restricted_schema) do
+        IPaaS::Connector::Schema.new('reference') do
+          field :lines, 'Lines', [:nested], mapping_required: true do
+            field :name, 'Name', :string
+          end
+          field :hidden, 'Hidden', [:nested], mapping_required: true, disabled: true do
+            field :name, 'Name', :string
+          end
+        end
+      end
+
+      let(:execution_context) do
+        double('context').tap do |context|
+          allow(context).to receive(:runbook) { double(designer_mode?: false) }
+        end
+      end
+
+      def refusals(resolved)
+        [resolved.valid?, resolved.errors[:base]]
+      end
+
+      it 'should refuse it with no mapping, in the designer and when it runs' do
+        [designer_context, execution_context].each do |context|
+          expect(refusals(resolve_restricted([], context: context))).to eq([false, ["Field 'lines' is required."]])
+        end
+      end
+
+      it 'should refuse a mapping of it that maps nothing' do
+        [[{ field_id: :lines }], [{ field_id: :lines, nested: [{ field_id: :name }] }]].each do |mapping|
+          expect(refusals(resolve_restricted(mapping))).to eq([false, ["Field 'lines' is required."]])
+        end
+      end
+
+      it 'should accept a mapping that gives no lines when it runs, which required refuses' do
+        required = IPaaS::Connector::Schema.new('reference') { field :lines, 'Lines', [:nested], required: true }
+        mapping = [{ field_id: :lines, proc: '[]' }]
+        mapped = resolve_restricted(mapping, context: execution_context)
+
+        expect([mapped.valid?, mapped[:lines]]).to eq([true, []])
+        expect(refusals(resolve(mapping, schema: required, context: execution_context)))
+          .to eq([false, ["Field 'lines' is required."]])
+      end
+
+      it 'should accept a mapped column' do
+        resolved = resolve_restricted([{ field_id: :lines, nested: [{ field_id: :name, fixed: 'a' }] }],
+                                      context: execution_context)
+        expect([resolved.valid?, resolved[:lines]]).to eq([true, [{ 'name' => 'a' }]])
       end
     end
 
@@ -985,6 +1089,242 @@ describe IPaaS::Connector::Mapping::ResolvedMapping do
         resolved = resolve([{ field_id: :foo, fixed: '2024-08-27T12:16:56+02:00' }], schema: test_schema)
         expect(resolved).to be_valid
         expect(resolved.to_json).to eq({ foo: '2024-08-27T12:16:56+02:00' }.to_json)
+      end
+
+      context 'in a list of entries' do
+        let(:schema) do
+          IPaaS::Connector::Schema.new('reference2') do
+            field :at, 'At', :date_time, array: true
+          end
+        end
+
+        def entry(time: { fixed: '10:00' }, time_zone: { fixed: 'rome' })
+          { field_id: :at, nested: [{ field_id: :date, fixed: '2026-12-09' }, { field_id: :time, **time },
+                                    { field_id: :time_zone, **time_zone },], }
+        end
+
+        def validate_entries(*entries)
+          IPaaS::Connector::Mapping::ResolvedMapping.new(double(runbook: nil), schema.fields, entries).tap(&:valid?)
+        end
+
+        def entry_errors(resolved, nested_field_id = nil)
+          resolved.mapping.map do |mapping|
+            marked = nested_field_id ? mapping.nested.detect { |nested| nested.field_id == nested_field_id } : mapping
+            marked.errors[:base]
+          end
+        end
+
+        it 'marks each entry whose nested time is invalid, and only those entries' do
+          resolved = validate_entries(entry(time: { fixed: 36_000 }), entry, entry(time: { fixed: '25:99' }))
+
+          expect(entry_errors(resolved)).to eq(
+            [["Nested field 'at[0]' invalid: Field 'time' is invalid."], [],
+             ["Nested field 'at[2]' invalid: Field 'time' is invalid."],]
+          )
+          expect(entry_errors(resolved, :time)).to eq([["Field 'time' is invalid."], [], ["Field 'time' is invalid."]])
+        end
+
+        it 'marks only the entry whose date time cannot be built' do
+          resolved = validate_entries(entry, entry(time: { proc: 'nil' }))
+
+          expect(entry_errors(resolved))
+            .to eq([[], ["Field 'at[1]' could not be built as a DateTime from its nested fields."]])
+        end
+
+        it 'marks only the entry whose nested value breaks while it resolves' do
+          resolved = validate_entries(entry, entry(time_zone: { proc: "zone = ['UTC']; zone << zone; zone" }))
+
+          message = "Field 'time_zone' contains itself: an array or hash in its value includes itself."
+          expect(entry_errors(resolved)).to eq([[], ["Nested field 'at[1]' invalid: #{message}"]])
+          expect(entry_errors(resolved, :time_zone)).to eq([[], [message]])
+        end
+      end
+
+      context 'built from a nested date, time and time zone' do
+        let(:schema) do
+          IPaaS::Connector::Schema.new('reference2') do
+            field :at, 'At', :date_time, required: true
+          end
+        end
+
+        def validate_at(date: { fixed: '2026-12-09' }, time: { fixed: '10:00' }, time_zone: { fixed: 'rome' },
+                        designer_mode: true)
+          context = double
+          runbook = designer_mode.nil? ? nil : double(designer_mode?: designer_mode)
+          allow(context).to receive(:runbook) { runbook }
+          nested = { date: date, time: time, time_zone: time_zone }.map { |id, value| { field_id: id, **value } }
+          IPaaS::Connector::Mapping::ResolvedMapping.new(context, schema.fields, [{ field_id: :at, nested: nested }])
+                                                    .tap(&:valid?)
+        end
+
+        def nested_errors(resolved, field_id)
+          resolved.mapping.first.nested.detect { |mapping| mapping.field_id == field_id }.errors[:base]
+        end
+
+        def part_errors(resolved)
+          [:date, :time, :time_zone].map { |field_id| nested_errors(resolved, field_id) }
+        end
+
+        it 'builds the date time from a time of day' do
+          resolved = validate_at
+          expect(resolved).to be_valid
+          expect(resolved[:at]).to eq(DateTime.new(2026, 12, 9, 10, 0, 0, '+01:00'))
+        end
+
+        it 'reports a time it cannot read on the time field, not as the type of the date time' do
+          [36_000, 43_200, 34_200].each do |seconds|
+            resolved = validate_at(time: { fixed: seconds }, designer_mode: false)
+            expect(resolved.errors[:base]).to eq(["Nested field 'at' invalid: Field 'time' is invalid."])
+            expect(nested_errors(resolved, :time)).to eq(["Field 'time' is invalid."])
+          end
+        end
+
+        it 'accepts a time written as 10:00 AM while the date waits for the run' do
+          resolved = validate_at(date: { proc: 'nil' }, time: { fixed: '10:00 AM' })
+          expect(resolved).to be_valid
+        end
+
+        it 'reports nested values that no run will fill when no runbook is designed' do
+          resolved = validate_at(date: { proc: 'nil' }, designer_mode: nil)
+          expect(resolved.errors[:base]).to eq(["Field 'at' could not be built as a DateTime from its nested fields."])
+        end
+
+        it 'reports a time past the end of the day on the time field' do
+          ['24:30', '24:00:05'].each do |time|
+            resolved = validate_at(time: { fixed: time })
+            expect(resolved.errors[:base]).to eq(["Nested field 'at' invalid: Field 'time' is invalid."])
+            expect(part_errors(resolved)).to eq([[], ["Field 'time' is invalid."], []])
+          end
+        end
+
+        it 'reports an empty time zone on the time zone field when a job runs' do
+          [{ proc: 'nil' }, { fixed: nil }].each do |time_zone|
+            resolved = validate_at(time_zone: time_zone, designer_mode: false)
+            expect(resolved.errors[:base]).to eq(["Nested field 'at' invalid: Field 'time_zone' is required."])
+            expect(part_errors(resolved)).to eq([[], [], ["Field 'time_zone' is required."]])
+          end
+        end
+
+        it 'leaves a time zone only a job fills in to the run while the runbook is designed' do
+          expect(validate_at(time_zone: { proc: 'nil' })).to be_valid
+        end
+
+        it 'reports a date that does not exist or holds only a time on the date field' do
+          ["'31.02.2026'", "'16:00'"].each do |date|
+            resolved = validate_at(date: { proc: date }, designer_mode: false)
+            message = "Type of field 'date' invalid, expected Date found String."
+            expect(resolved.errors[:base]).to eq(["Nested field 'at' invalid: #{message}"])
+            expect(part_errors(resolved)).to eq([[message], [], []])
+          end
+        end
+
+        it 'reports a row, a list or a date handed to the time on the time field' do
+          { "{ 'Start At' => '01.12.2026 16:00' }" => Hash, "['01.12.2026 16:00']" => Array,
+            "'2026-12-01'.to_date" => Date, }.each do |row, kind|
+            resolved = validate_at(time: { proc: row }, designer_mode: false)
+            message = "Type of field 'time' invalid, expected String found #{kind}."
+            expect(resolved.errors[:base]).to eq(["Nested field 'at' invalid: #{message}"])
+            expect(part_errors(resolved)).to eq([[], [message], []])
+          end
+        end
+
+        it 'accepts nested values that only a running job fills in while the runbook is designed' do
+          resolved = validate_at(date: { proc: 'nil' }, time: { proc: 'nil' })
+          expect(resolved).to be_valid
+        end
+
+        it 'still reports a fixed nested value it cannot use while others wait for the run' do
+          resolved = validate_at(date: { proc: 'nil' }, time: { fixed: 36_000 })
+          expect(resolved.errors[:base]).to eq(["Nested field 'at' invalid: Field 'time' is invalid."])
+        end
+
+        it 'still reports a date time its fixed parts cannot build while the runbook is designed' do
+          resolved = validate_at(time_zone: { fixed: 'Manila' })
+          expect(resolved.errors[:base]).to eq(["Field 'at' could not be built as a DateTime from its nested fields."])
+        end
+
+        it 'reports nested values a running job leaves empty' do
+          resolved = validate_at(date: { proc: 'nil' }, time: { proc: 'nil' }, designer_mode: false)
+          expect(resolved.errors[:base]).to eq(
+            [
+              "Nested field 'at' invalid: Field 'date' is required.",
+              "Nested field 'at' invalid: Field 'time' is required.",
+            ],
+          )
+        end
+
+        it 'marks only the time field of the date time it belongs to, once' do
+          period_schema = IPaaS::Connector::Schema.new('period') do
+            field :period, 'Period', :nested do
+              field :start_at, 'Start At', :date_time
+              field :end_at, 'End At', :date_time
+            end
+          end
+          date = { field_id: :date, fixed: '2026-12-09' }
+          zone = { field_id: :time_zone, fixed: 'rome' }
+          period = [
+            { field_id: :start_at, nested: [date, { field_id: :time, proc: 'nil' }, zone] },
+            { field_id: :end_at, nested: [date, { field_id: :time, fixed: 36_000 }, zone] },
+          ]
+          designer = double(runbook: double(designer_mode?: true))
+          resolved = resolve([{ field_id: :period, nested: period }], schema: period_schema, context: designer)
+                     .tap(&:valid?)
+
+          start_at, end_at = resolved.mapping.first.nested
+          expect(resolved.errors[:base])
+            .to eq(["Nested field 'period' invalid: Nested field 'end_at' invalid: Field 'time' is invalid."])
+          expect(end_at.nested.map { |mapping| mapping.errors[:base] }).to eq([[], ["Field 'time' is invalid."], []])
+          expect(start_at.nested.map { |mapping| mapping.errors[:base] }).to eq([[], [], []])
+        end
+
+        it 'does not mark a field that shares its name with a time field further down' do
+          event_schema = IPaaS::Connector::Schema.new('event') do
+            field :event, 'Event', :nested do
+              field :time, 'Time', :string
+              field :at, 'At', :date_time
+            end
+          end
+          at = [
+            { field_id: :date, fixed: '2026-12-09' },
+            { field_id: :time, fixed: 36_000 },
+            { field_id: :time_zone, fixed: 'rome' },
+          ]
+          event = [{ field_id: :time, fixed: 'noon' }, { field_id: :at, nested: at }]
+          resolved = resolve([{ field_id: :event, nested: event }], schema: event_schema).tap(&:valid?)
+
+          time, at_mapping = resolved.mapping.first.nested
+          expect(time.errors[:base]).to be_empty
+          expect(at_mapping.nested.second.errors[:base]).to eq(["Field 'time' is invalid."])
+        end
+
+        it 'does not mark a time field further down for a missing field of the same name' do
+          event_schema = IPaaS::Connector::Schema.new('event') do
+            field :event, 'Event', :nested do
+              field :time, 'Time', :string, required: true
+              field :at, 'At', :date_time
+            end
+          end
+          at = [
+            { field_id: :date, fixed: '2026-12-09' },
+            { field_id: :time, fixed: '10:00' },
+            { field_id: :time_zone, fixed: 'rome' },
+          ]
+          resolved = resolve([{ field_id: :event, nested: [{ field_id: :at, nested: at }] }], schema: event_schema)
+                     .tap(&:valid?)
+
+          expect(resolved.errors[:base]).to eq(["Nested field 'event' invalid: Field 'time' is required."])
+          expect(resolved.mapping.first.nested.first.nested.map { |mapping| mapping.errors[:base] })
+            .to eq([[], [], []])
+        end
+
+        it 'reports a nested value that breaks while resolving once' do
+          resolved = validate_at(time: { fixed: 36_000 }, time_zone: { proc: "zone = ['UTC']; zone << zone; zone" })
+          expect(resolved.errors[:base]).to contain_exactly(
+            "Nested field 'at' invalid: Field 'time_zone' contains itself: an array or hash in its value " \
+            'includes itself.',
+            "Nested field 'at' invalid: Field 'time' is invalid.",
+          )
+        end
       end
     end
 
@@ -2189,9 +2529,21 @@ describe IPaaS::Connector::Mapping::ResolvedMapping do
       expect(accepted).to be_valid
       expect(accepted[:rows].first[:data]).to eq(deep(max_depth - 3))
       resolved = validate_deep([{ field_id: :rows, nested: [{ field_id: :data, proc: hashes(max_depth - 2) }] }])
-      expect(resolved.errors[:base]).to eq(["Nested field 'rows' invalid: #{too_deep(:data, max_depth - 3)}"])
+      expect(resolved.errors[:base]).to eq(["Nested field 'rows[0]' invalid: #{too_deep(:data, max_depth - 3)}"])
       expect(resolved.mapping.first.nested.first.errors[:base]).to eq([too_deep(:data, max_depth - 3)])
       expect(resolved[:rows].first).not_to have_key(:data)
+    end
+
+    it 'marks only the entry of a nested array field whose value is nested too deeply' do
+      shallow = { field_id: :rows, nested: [{ field_id: :data, proc: hashes(1) }] }
+      too_deep_entry = { field_id: :rows, nested: [{ field_id: :data, proc: hashes(max_depth - 2) }] }
+      resolved = validate_deep([shallow, too_deep_entry])
+
+      message = too_deep(:data, max_depth - 3)
+      expect(resolved.errors[:base]).to eq(["Nested field 'rows[1]' invalid: #{message}"])
+      expect(resolved.mapping.map { |mapping| mapping.errors[:base] })
+        .to eq([[], ["Nested field 'rows[1]' invalid: #{message}"]])
+      expect(resolved.mapping.map { |mapping| mapping.nested.first.errors[:base] }).to eq([[], [message]])
     end
 
     it 'reports a value far beyond the bound when a running job resolves the schema' do

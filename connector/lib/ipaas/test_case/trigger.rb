@@ -9,7 +9,8 @@ module IPaaS
       attribute :mocked_job_context_identifier, type: String
 
       validates :mocked_output, presence: { message: "can't be blank." }
-      validates_length_of :mocked_job_context_identifier, maximum: 255
+      validates_length_of :mocked_job_context_identifier,
+                          maximum: IPaaS::Job::Context::MAX_JOB_CONTEXT_IDENTIFIER_LENGTH
 
       class << self
         def parse(trigger)

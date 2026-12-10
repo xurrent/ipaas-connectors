@@ -13,6 +13,7 @@ module IPaaS
             :nil?,
             :present?,
             :presence,
+            :is_true?,
             :tap,
             :itself,
             :is_a?,
@@ -43,6 +44,7 @@ module IPaaS
 
           STRING_METHODS = [
             :split,
+            :encode_base64,
             :gsub,
             :tr,
             :contains,
@@ -205,6 +207,7 @@ module IPaaS
             :take,
             :filter,
             :to_set,
+            :where,
           ].freeze
 
           BASE64_METHODS = [

@@ -52,6 +52,7 @@ module IPaaS
         attribute :max_date, type: String
         attribute :enumeration, type: [Hash]
         attribute :remove_unmapped_fields, type: Boolean, default: true
+        attribute :mapping_required, type: Boolean, default: false
         # TODO: Add support for custom validation message, e.g. failure_message('My custom message')
         function :validator
         function :options

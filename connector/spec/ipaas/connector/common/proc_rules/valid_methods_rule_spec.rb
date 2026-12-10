@@ -34,6 +34,7 @@ describe IPaaS::Connector::Common::ProcRules::ValidMethodsRule do
     :as_json,
     :serializable_hash,
     :to_xml,
+    :log_composed_csv,
   ].each do |unsafe_method|
     it "does not allow #{unsafe_method}" do
       expect(IPaaS::Connector::Common::ProcRules::ValidMethodsRule::RUBY_METHODS).not_to include(unsafe_method)
@@ -47,9 +48,15 @@ describe IPaaS::Connector::Common::ProcRules::ValidMethodsRule do
     :number_to_human_size,
     :finish_job!,
     :backoff_if_needed,
+    :http_network_error?,
+    :http_request_unsent?,
+    :http_tls_refused?,
+    :escape_url_path_segment,
     :parse_json_response,
     :parse_json_object_or_empty,
     :parse_csv,
+    :compose_csv,
+    :csv_column_names,
     :psa_validate_secret,
     :psa_extract_basic_auth,
     :psa_generate_secret_for,
@@ -67,6 +74,9 @@ describe IPaaS::Connector::Common::ProcRules::ValidMethodsRule do
     :'path=',
     :'fields=',
     :|,
+    :where,
+    :is_true?,
+    :encode_base64,
   ].each do |allowed_method|
     it "allows #{allowed_method}" do
       expect { rule.validate_method(allowed_method) }.not_to raise_error

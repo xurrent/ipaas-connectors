@@ -6,6 +6,7 @@ module IPaaS
         TIMEOUT = 300 # 5 minutes
         VALID_METHODS = IPaaS.make_shareable(Faraday::Connection::METHODS.dup)
         DEFAULT_ARRAY_PARAMS = :nested
+        PATH_SEGMENT_UNSAFE = /[^A-Za-z0-9\-._~!$&'()*+,;=:@]/n
         ARRAY_PARAMS_ENCODERS = IPaaS.make_shareable({
           nested: IPaaS::Job::Outbound::SelectiveParamsEncoder,
           flat: IPaaS::Job::Outbound::FlatSelectiveParamsEncoder,
@@ -19,7 +20,8 @@ module IPaaS
         proc_safe :http_connection, :http_send,
                   :get, :post, :put, :delete, :head, :patch, :options, :trace,
                   :http_get, :http_post, :http_put, :http_delete, :http_head, :http_patch, :http_options, :http_trace,
-                  :multipart_post, :create_text_part, :create_binary_part, :raw_param_value
+                  :multipart_post, :create_text_part, :create_binary_part, :raw_param_value,
+                  :escape_url_path_segment
 
         included do
           def http_connection(uri, skip_authentication: false, open_timeout: nil, timeout: nil,
@@ -99,6 +101,10 @@ module IPaaS
             IPaaS::Job::Outbound::HTTP.raw_param_value(value)
           end
 
+          def escape_url_path_segment(value)
+            IPaaS::Job::Outbound::HTTP.escape_url_path_segment(value)
+          end
+
           private
 
           def move_form_default_last(request_builder)
@@ -138,6 +144,10 @@ module IPaaS
         class << self
           def raw_param_value(value)
             IPaaS::Job::Outbound::RawParamValue.new(value)
+          end
+
+          def escape_url_path_segment(value)
+            value.to_s.b.gsub(PATH_SEGMENT_UNSAFE) { |byte| format('%%%02X', byte.ord) }.force_encoding(Encoding::UTF_8)
           end
 
           def validate_method!(method)

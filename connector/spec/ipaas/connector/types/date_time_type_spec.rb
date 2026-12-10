@@ -74,6 +74,87 @@ describe IPaaS::Connector::Types::DateTimeType do
       end
     end
 
+    def resolve_nested(time, date: Date.new(2026, 12, 9))
+      subject.resolve({ date: date, time: time, time_zone: 'Rome' }.with_indifferent_access)
+    end
+
+    it 'should resolve a time of day in the time zone' do
+      expect(resolve_nested('10:00')).to eq(DateTime.new(2026, 12, 9, 10, 0, 0, '+01:00'))
+      expect(resolve_nested('10:00:30')).to eq(DateTime.new(2026, 12, 9, 10, 0, 30, '+01:00'))
+      expect(resolve_nested('9:05', date: Date.new(2026, 7, 1))).to eq(DateTime.new(2026, 7, 1, 9, 5, 0, '+02:00'))
+    end
+
+    it 'should take the hour, minute and second of a timestamp as the time of day' do
+      expect(resolve_nested('2021-01-01T09:49:29+02:00')).to eq(DateTime.new(2026, 12, 9, 9, 49, 29, '+01:00'))
+      expect(resolve_nested(Time.new(2021, 1, 1, 16, 5, 0, '-05:00')))
+        .to eq(DateTime.new(2026, 12, 9, 16, 5, 0, '+01:00'))
+    end
+
+    it 'should take the time of a timestamp whose offset follows a space or a plain time' do
+      ['2021-01-01 09:49:29 +02:00', '2021-01-01 09:49:29.0000000 +02:00', '1/1/2021 9:49:29 AM -05:00'].each do |time|
+        expect(resolve_nested(time)).to eq(DateTime.new(2026, 12, 9, 9, 49, 29, '+01:00'))
+      end
+      expect(resolve_nested('09:49+02:00')).to eq(DateTime.new(2026, 12, 9, 9, 49, 0, '+01:00'))
+    end
+
+    it 'should read 24:00 as the end of the day' do
+      expect(resolve_nested('24:00')).to eq(DateTime.new(2026, 12, 10, 0, 0, 0, '+01:00'))
+    end
+
+    it 'should read a time of day written with AM or PM or with spaces around it' do
+      expect(resolve_nested('10:00 AM')).to eq(DateTime.new(2026, 12, 9, 10, 0, 0, '+01:00'))
+      expect(resolve_nested('2:30 PM')).to eq(DateTime.new(2026, 12, 9, 14, 30, 0, '+01:00'))
+      expect(resolve_nested(' 10:00 ')).to eq(DateTime.new(2026, 12, 9, 10, 0, 0, '+01:00'))
+    end
+
+    it 'should not read a number, a date or a time past the end of the day as a time of day' do
+      [36_000, 43_200, 34_200, 10.3, '43200', '1030', '10', '2026-12-01', '24:30', '24:00:00.5', '10:60', nil]
+        .each do |time|
+        expect(resolve_nested(time)[:time]).to eq(time)
+      end
+    end
+
+    it 'should not read a time of day from a row or a list' do
+      [{ 'Start At' => '01.12.2026 16:00' }, ['01.12.2026 16:00']].each do |time|
+        expect(resolve_nested(time)[:time]).to eq(time)
+      end
+    end
+
+    it 'should not build from a date that does not exist or is not a date' do
+      ['31.02.2026', '16:00', 'garbage', 20_261_209, nil].each do |date|
+        expect(resolve_nested('10:00', date: date)[:date]).to eq(date)
+      end
+    end
+
+    it 'should not build without a time zone' do
+      [nil, ''].each do |time_zone|
+        resolved = subject.resolve({ date: Date.new(2026, 12, 9), time: '10:00', time_zone: time_zone })
+        expect(resolved[:time_zone]).to eq(time_zone)
+      end
+    end
+
+    it 'should take the day a Time value falls on in the time zone as the date' do
+      expect(resolve_nested('10:00', date: Time.utc(2026, 12, 9, 23, 30)))
+        .to eq(DateTime.new(2026, 12, 10, 10, 0, 0, '+01:00'))
+    end
+
+    it 'should take the date a DateTime value is written with, as the date field does' do
+      expect(resolve_nested('10:00', date: DateTime.new(2026, 12, 9, 23, 30, 0, '+00:00')))
+        .to eq(DateTime.new(2026, 12, 9, 10, 0, 0, '+01:00'))
+    end
+
+    it 'should read the parts of a hash keyed by text' do
+      expect(subject.resolve({ 'date' => '2026-12-09', 'time' => '10:00', 'time_zone' => 'Rome' }))
+        .to eq(DateTime.new(2026, 12, 9, 10, 0, 0, '+01:00'))
+    end
+
+    it 'should read the date and the time zone of a hash as their own fields read them' do
+      expect(subject.resolve({ date: '01.07.2026', time: '09:30', time_zone: 'rome' }))
+        .to eq(DateTime.new(2026, 7, 1, 9, 30, 0, '+02:00'))
+      expect(subject.resolve({ date: '2026-07-01T23:30:00Z', time: '10:00', time_zone: 'Rome' }))
+        .to eq(DateTime.new(2026, 7, 1, 10, 0, 0, '+02:00'))
+    end
+
     it 'should return the hash when an error occurs' do
       resolved = subject.resolve(
         {
@@ -115,6 +196,11 @@ describe IPaaS::Connector::Types::DateTimeType do
       it "should mark #{field_id} as required" do
         expect(schema.field(field_id).required).to be_truthy
       end
+    end
+
+    it 'should take the time as a time of day' do
+      expect(schema.fields.map { |field| [field.id, field.type] })
+        .to eq([[:date, :date], [:time, :time_of_day], [:time_zone, :time_zone]])
     end
   end
 end

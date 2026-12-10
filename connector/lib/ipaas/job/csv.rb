@@ -3,20 +3,42 @@ require 'stringio'
 
 module IPaaS
   module Job
-    # Parses in-memory CSV content into positional row arrays for use in a
-    # connector +run+ block. Exposed to connector procs as the ProcSafe helper
-    # +parse_csv+; the pure parsing logic lives in the class-level +parse+.
+    # Parses in-memory CSV content into positional row arrays, and composes CSV
+    # text from lines, for connector +run+ blocks. Exposed to connector procs as
+    # the ProcSafe helpers +parse_csv+, +compose_csv+ and +csv_column_names+; the
+    # pure logic lives in the class-level +parse+, +compose+ and +column_names+.
     #
     # The input is normalised to UTF-8 first, rows are returned as arrays (not
     # hashes) so a wide file does not repeat column keys on every row, blank
     # lines are skipped, the retained row count is capped at MAX_ROWS (a file
     # with more rows returns the first MAX_ROWS with truncated: true), and
     # rows wider than MAX_COLUMNS fail the parse; total memory stays
-    # proportional to the already-bounded input.
+    # proportional to the already-bounded input. Compose refuses more than
+    # MAX_LINES lines before it builds a row.
     module Csv
       extend IPaaS::Connector::Common::ProcRules::ProcSafe
 
-      proc_safe :parse_csv
+      proc_safe :parse_csv, :compose_csv, :csv_column_names
+
+      CONNECTOR_UUID = '019f1ece-63b0-789a-b7e7-f91dc56619c5'.freeze
+
+      SEPARATORS = IPaaS.make_shareable({
+        'comma' => ',',
+        'space' => ' ',
+        'tab' => "\t",
+        'colon' => ':',
+        'semicolon' => ';',
+        'pipe' => '|',
+      })
+      COLUMN_KEY = /\Acolumn_(?:0|[1-9]\d*)\z/
+      INVALID_LINES = 'Invalid CSV data lines.'.freeze
+      INVALID_LINE = 'Invalid CSV data lines: line %<number>d %<problem>s'.freeze
+      NO_COLUMNS = 'Please configure at least one CSV column.'.freeze
+      TIME_FORMAT = '%Y-%m-%dT%H:%M:%S.%6N%:z'.freeze
+      SECRET_VALUE = "a secret can't be written into a CSV".freeze
+      MAX_LINES = 100_000
+      TOO_MANY_LINES =
+        "The CSV contains more rows than the maximum supported limit (#{MAX_LINES.to_fs(:delimited)}).".freeze
 
       # The classic Excel row limit (2^16). A conservative starting cap; revisit
       # on customer feedback. truncated flags a hit.
@@ -38,9 +60,10 @@ module IPaaS
         ["\xFE\xFF".b,         Encoding::UTF_16BE],
       ])
 
-      # Raised when the input cannot be parsed as CSV, or when the parse options
-      # (encoding, delimiter, quote char) are invalid.
+      # Raised when the input cannot be parsed or composed as CSV, or when the
+      # options (encoding, delimiter, quote char) are invalid.
       class MalformedInput < IPaaS::Error; end
+      class SecretValue < StandardError; end
 
       # ProcSafe helper for connector +run+ blocks. Fails the job with a clear
       # message when the content or options cannot be parsed.
@@ -64,7 +87,52 @@ module IPaaS
         fail_job!("Could not parse the CSV: #{e.message}")
       end
 
+      def compose_csv(column_labels, lines, create_header_line: true, column_separator: nil, force_quotes: false)
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        csv = IPaaS::Job::Csv.compose(column_labels, lines, header: create_header_line != false,
+                                                            col_sep: IPaaS::Job::Csv.col_sep(column_separator),
+                                                            force_quotes: force_quotes == true)
+        log_composed_csv(csv, Array(lines).size, IPaaS::Job::Csv.column_names(column_labels).size, started)
+        csv
+      rescue IPaaS::Job::Csv::MalformedInput => e
+        fail_job!(e.message)
+      end
+
+      def log_composed_csv(csv, rows, columns, started)
+        elapsed_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
+        log('Composed a CSV of %<rows>d rows and %<columns>d columns, %<bytes>d bytes, in %<ms>d ms',
+            { rows: rows, columns: columns, bytes: csv.bytesize, ms: elapsed_ms })
+      end
+
+      def csv_column_names(column_labels)
+        IPaaS::Job::Csv.column_names(column_labels)
+      end
+
       class << self
+        def column_names(column_labels)
+          text = column_labels.to_s
+          text = utf8_text(text) unless text.encoding.ascii_compatible?
+          text.split(/\r\n|\r|\n/).map(&:strip).reject(&:empty?)
+        end
+
+        def col_sep(column_separator)
+          text = column_separator.to_s
+          SEPARATORS.fetch(text) { text.empty? ? ',' : text }
+        end
+
+        def compose(column_labels, lines, header: true, col_sep: ',', force_quotes: false)
+          names = column_names(column_labels)
+          raise MalformedInput, NO_COLUMNS if names.empty?
+
+          rows = composed_rows(lines, names.size)
+          CSV.generate(col_sep: col_sep, force_quotes: force_quotes, encoding: Encoding::UTF_8) do |csv|
+            csv << names.map { |name| utf8_text(name) } if header
+            rows.each { |row| csv << row }
+          end
+        rescue EncodingError, ArgumentError => e
+          raise MalformedInput, "Could not compose the CSV: #{e.message}"
+        end
+
         # Pure parse: returns the output contract or raises MalformedInput.
         # @return [Hash] with keys :header, :rows, :truncated, :source_encoding,
         #   :lossy_encoding
@@ -84,6 +152,125 @@ module IPaaS
         end
 
         private
+
+        def composed_rows(lines, width)
+          return [] if lines.nil?
+          raise MalformedInput, INVALID_LINES unless lines.is_a?(Array)
+          raise MalformedInput, TOO_MANY_LINES if lines.size > MAX_LINES
+
+          lines.each_with_index.filter_map { |line, index| composed_row(line, index + 1, width) if line }
+        end
+
+        def composed_row(line, number, width)
+          problem = line_problem(line)
+          raise MalformedInput, invalid_line(number, problem) if problem
+
+          Array.new(width) do |index|
+            cell(line.fetch("column_#{index}") { line[:"column_#{index}"] }, number, index)
+          end
+        end
+
+        def line_problem(line)
+          return not_an_object(line) unless line.is_a?(Hash)
+
+          line.each_key { |key| return "contains an invalid key '#{key}'" unless COLUMN_KEY.match?(key.to_s) }
+          nil
+        end
+
+        def not_an_object(line)
+          case line
+          when String then blank_text?(line) ? 'is empty text' : 'is text, not an object'
+          when Array then line.empty? ? 'is an empty list' : 'is a list, not an object'
+          else 'is not an object'
+          end
+        end
+
+        def blank_text?(text)
+          text.valid_encoding? && text.blank?
+        end
+
+        def invalid_line(number, problem)
+          format(INVALID_LINE, number: number, problem: problem)
+        end
+
+        def cell(value, number, index)
+          case value
+          when nil, Numeric, true, false then value
+          when Array then raise MalformedInput, invalid_line(number, "contains a list value in 'column_#{index}'")
+          when Hash then ruby33_inspect(value)
+          else object_text(value)
+          end
+        rescue SecretValue
+          raise MalformedInput, cell_error(index, SECRET_VALUE)
+        rescue EncodingError, ArgumentError => e
+          raise MalformedInput, cell_error(index, e.message)
+        end
+
+        def object_text(value)
+          refuse_secret(value)
+          case value
+          when String then utf8_text(value)
+          when Symbol then value.to_s
+          else time_or_date_text(value) || utf8_text(value.to_s)
+          end
+        end
+
+        def ruby33_inspect(value)
+          case value
+          when Hash then "{#{value.map { |key, item| pair_inspect(key, item) }.join(', ')}}"
+          when Array then "[#{value.map { |item| ruby33_inspect(item) }.join(', ')}]"
+          else scalar_inspect(value)
+          end
+        end
+
+        def pair_inspect(key, item)
+          refuse_secret(key)
+          "#{ruby33_inspect(key.to_s)}=>#{ruby33_inspect(item)}"
+        end
+
+        def scalar_inspect(value)
+          refuse_secret(value)
+          return utf8_text(value.to_s).inspect if value.is_a?(String) || value.is_a?(Symbol)
+
+          time_or_date_text(value)&.inspect || value.inspect
+        end
+
+        def refuse_secret(value)
+          raise SecretValue if secret?(value)
+        end
+
+        def secret?(value)
+          case value
+          when IPaaS::Encryption::SecretString, IPaaS::Encryption::HashedCredential then true
+          when String
+            text = utf8_text(value)
+            text.start_with?('{') && IPaaS::Connector::Types::SecretStringType.valid?(text)
+          else false
+          end
+        end
+
+        def time_or_date_text(value)
+          return value.strftime(TIME_FORMAT) if value.is_a?(ActiveSupport::TimeWithZone)
+          return value.to_time.getutc.strftime(TIME_FORMAT) if value.is_a?(Time) || value.is_a?(DateTime)
+
+          value.iso8601 if value.is_a?(Date)
+        end
+
+        def utf8_text(value)
+          return value if value.encoding == Encoding::UTF_8 && value.valid_encoding?
+
+          if [Encoding::BINARY, Encoding::UTF_8].include?(value.encoding)
+            as_utf8 = value.dup.force_encoding(Encoding::UTF_8)
+            return as_utf8 if as_utf8.valid_encoding?
+
+            raise ArgumentError, "invalid byte sequence in #{value.encoding}"
+          end
+          value.encode(Encoding::UTF_8)
+        end
+
+        def cell_error(index, message)
+          "Error calculating input for field 'column_#{index}': #{message}"
+        end
 
         def build_csv(utf8, col_sep, quote_char)
           CSV.new(

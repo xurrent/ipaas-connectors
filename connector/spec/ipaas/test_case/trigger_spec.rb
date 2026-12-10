@@ -48,17 +48,18 @@ RSpec.describe IPaaS::TestCase::Trigger do
   end
 
   describe 'validations' do
-    it 'validates mocked_job_context_identifier' do
-      trigger = {
-        mocked_output: [
-          { field_id: :method, fixed: 'GET' },
-        ],
-        mocked_job_context_identifier: 'a' * 256,
+    it 'accepts a mocked_job_context_identifier at the limit and refuses one character more' do
+      limit = IPaaS::Job::Context::MAX_JOB_CONTEXT_IDENTIFIER_LENGTH
+      parse = ->(identifier) {
+        IPaaS::TestCase::Trigger.parse(mocked_output: [{ field_id: :method, fixed: 'GET' }],
+                                       mocked_job_context_identifier: identifier)
       }
-      obj = IPaaS::TestCase::Trigger.parse(trigger)
-      expect(obj).not_to be_valid
-      expect(obj.errors[:mocked_job_context_identifier])
-        .to eq(['is too long (maximum is 255 characters)'])
+
+      expect(parse.call('a' * limit)).to be_valid
+      too_long = parse.call('a' * (limit + 1))
+      expect(too_long).not_to be_valid
+      expect(too_long.errors[:mocked_job_context_identifier])
+        .to eq(["is too long (maximum is #{limit} characters)"])
     end
   end
 end

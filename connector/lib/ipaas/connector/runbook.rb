@@ -17,6 +17,8 @@ module IPaaS
 
       ACTION_STORE_KEY_SEPARATOR = IPaaS::Connector::Action::EXCLUDED_REFERENCE_CHARACTER
       TRIGGER_OUTPUT_KEY = 'trigger_output'.freeze
+      MAX_JOB_STATE_KEY_LENGTH = 255
+      MAX_REFERENCE_LENGTH = 120
 
       attr_accessor :solution
       delegate :account_id, :version, to: :solution, allow_nil: true
@@ -42,6 +44,24 @@ module IPaaS
       validate :action_references_unique
 
       class << self
+        def check_job_state_key_length!(key)
+          IPaaS::Job::KeyTooLong.check!('job state key', key, MAX_JOB_STATE_KEY_LENGTH)
+          key
+        end
+
+        def reference_too_long_message(label, reference)
+          length = reference.to_s.length
+          return if length <= MAX_REFERENCE_LENGTH
+
+          "#{label} (#{reference}) can be at most #{MAX_REFERENCE_LENGTH} characters; this one has #{length}."
+        end
+
+        def output_schema_references_too_long_messages(output_schemas)
+          output_schemas.filter_map do |schema|
+            reference_too_long_message('Output schema reference', schema.reference)
+          end
+        end
+
         def parse(runbook, resolve: true, tolerant: false, name: nil)
           hash = IPaaS::Connector::Common::Serializer.parse(runbook, with_uuid: true, tolerant: tolerant, name: name)
           raise IPaaS::Error, 'Runbook must be a hash.' unless hash.is_a?(Hash)
@@ -199,11 +219,11 @@ module IPaaS
         variable = IPaaS::Connector::RunbookVariable.new(id, variable_field(id), value)
         raise IPaaS::Job::FailJob, "Runbook variable '#{id}': #{variable.full_error_messages}" if variable.invalid?
 
-        job_state.write("variable:#{variable.id}", value)
+        job_state.write(variable_key(variable.id), value)
       end
 
       def read_variable(id)
-        job_state.read("variable:#{id}")
+        job_state.read(variable_key(id))
       end
 
       def defined_runbook_variables
@@ -401,13 +421,17 @@ module IPaaS
       end
 
       def action_iteration_state_key(action_reference)
-        "action_iteration_state_#{action_reference}"
+        self.class.check_job_state_key_length!("action_iteration_state_#{action_reference}")
       end
 
       def action_store_key(action_reference, output_schema_reference)
         key = "action_output_#{action_reference}"
         key += "#{ACTION_STORE_KEY_SEPARATOR}#{output_schema_reference}" if output_schema_reference
-        key
+        self.class.check_job_state_key_length!(key)
+      end
+
+      def variable_key(id)
+        self.class.check_job_state_key_length!("variable:#{id}")
       end
 
       def resolve_output_schema_reference(action_reference, output_schema_reference)

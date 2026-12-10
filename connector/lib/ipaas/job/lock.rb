@@ -1,6 +1,7 @@
 module IPaaS
   module Job
     class LockerUnavailable < IPaaS::Error; end
+    class LockLimitExceeded < IPaaS::Error; end
 
     # Cross-process single-flight primitive used by Outbound::OAuth2 to ensure only
     # one worker performs an OAuth refresh at a time (see docs/oauth2-singleflight-plan.md).
@@ -28,6 +29,14 @@ module IPaaS
       RETRY_AFTER_OUTAGE            = IPaaS.make_shareable(30.seconds)
       RETRY_AFTER_OUTAGE_JITTER     = 5.0
 
+      MAX_NAMESPACE_AND_KEY_LENGTH = 1_000
+
+      class << self
+        def namespace_and_key_too_long?(namespace, key)
+          namespace.to_s.length + key.to_s.length > MAX_NAMESPACE_AND_KEY_LENGTH
+        end
+      end
+
       included do
         def self.locker_for(_, namespace: nil)
           IPaaS::Job::MemoryLocker.new(namespace: namespace)
@@ -39,6 +48,7 @@ module IPaaS
       end
 
       def with_lock(key, ttl: DEFAULT_TTL_SECONDS)
+        check_namespace_and_key_length!(key)
         token = acquire_or_reschedule(key, ttl)
         begin
           yield token
@@ -63,6 +73,14 @@ module IPaaS
       end
 
       private
+
+      def check_namespace_and_key_length!(key)
+        return unless Lock.namespace_and_key_too_long?(lock_namespace, key)
+
+        raise LockLimitExceeded,
+              "A lock key can be at most #{MAX_NAMESPACE_AND_KEY_LENGTH - lock_namespace.length} characters here; " \
+              "this one has #{key.to_s.length}."
+      end
 
       def acquire_or_reschedule(key, ttl)
         token = locker.try_acquire(key, ttl_seconds: ttl)

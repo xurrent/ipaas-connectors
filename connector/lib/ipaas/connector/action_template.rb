@@ -21,8 +21,18 @@ module IPaaS
 
       function :run, required: true
 
+      validate :output_schema_reference_lengths_valid?
+
       def to_h_ref
         IPaaS::Connector::Common::Serializer.to_h(self, :uuid)
+      end
+
+      private
+
+      def output_schema_reference_lengths_valid?
+        IPaaS::Connector::Runbook.output_schema_references_too_long_messages(output_schemas).each do |message|
+          errors.add(:base, message)
+        end
       end
     end
   end

@@ -76,11 +76,11 @@ class RubyConnector < IPaaS::Connector::Definition
 
       | Category | Representative methods |
       |---|---|
-      | Base / comparison | `present?`, `blank?`, `nil?`, `presence`, `is_a?`, `tap`, `itself`, `to_json`, `pretty_generate`, `raise`, `Float`, `lambda`, `call`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `!` |
-      | Strings | `split`, `gsub`, `sub`, `tr`, `strip`, `lstrip`, `rstrip`, `match`, `match?`, `captures`, `start_with?`, `end_with?`, `index`, `reverse`, `downcase`, `upcase`, `capitalize`, `swapcase`, `titleize`, `camelcase`, `underscore`, `strftime`, `to_i`, `to_f`, `to_sym`, `bytesize` |
+      | Base / comparison | `present?`, `blank?`, `nil?`, `presence`, `is_true?`, `is_a?`, `tap`, `itself`, `to_json`, `pretty_generate`, `raise`, `Float`, `lambda`, `call`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `!` |
+      | Strings | `split`, `gsub`, `sub`, `tr`, `strip`, `lstrip`, `rstrip`, `match`, `match?`, `captures`, `start_with?`, `end_with?`, `index`, `reverse`, `downcase`, `upcase`, `capitalize`, `swapcase`, `titleize`, `camelcase`, `underscore`, `strftime`, `to_i`, `to_f`, `to_sym`, `bytesize`, `encode_base64` |
       | Numbers | `+`, `-`, `*`, `/`, `%`, `**`, `to_s`, `to_i`, `to_f`, `abs`, `ceil`, `times`, durations (`seconds`, `minutes`, `hours`, `days`, `weeks`, `fortnights`), byte helpers (`bytes`, `kilobytes`, `megabytes`, `gigabytes`, `terabytes`, …), `number_to_human_size` |
       | Hashes | `[]`, `[]=`, `dig`, `drill`, `fetch`, `key?`, `delete`, `except`, `slice`, `merge`, `reduce`, `keys`, `values`, `each_value`, `transform_keys`, `transform_values`, `with_indifferent_access`, `deep_dup`, `to_a` |
-      | Arrays | `[]`, `<<`, `push`, `length`, `size`, `first`, `last`, `include?`, `exclude?`, `each`, `each_with_index`, `each_with_object`, `each_slice`, `map`, `flat_map`, `filter`, `filter_map`, `select`, `reject`, `detect`, `reduce`, `sum`, `min`, `max`, `sort`, `sort_by`, `group_by`, `index_by`, `pluck`, `pick`, `uniq`, `compact`, `compact_blank`, `flatten`, `zip`, `take`, `to_h`, `to_set`, `any?`, `all?`, `none?` |
+      | Arrays | `[]`, `<<`, `push`, `length`, `size`, `first`, `last`, `include?`, `exclude?`, `each`, `each_with_index`, `each_with_object`, `each_slice`, `map`, `flat_map`, `filter`, `filter_map`, `select`, `reject`, `detect`, `reduce`, `sum`, `min`, `max`, `sort`, `sort_by`, `group_by`, `index_by`, `pluck`, `pick`, `uniq`, `compact`, `compact_blank`, `flatten`, `zip`, `take`, `to_h`, `to_set`, `any?`, `all?`, `none?`, `where` |
       | Time | `Time.now`, `Time.current`, `Time.parse`, `utc`, `to_datetime`, `iso8601`, `zone`, `ago`, `at` |
       | XML | `text`, `at_xpath` |
 
@@ -246,11 +246,11 @@ class RubyConnector < IPaaS::Connector::Definition
 
         | Category | Representative methods |
         |---|---|
-        | Base / comparison | `present?`, `blank?`, `nil?`, `presence`, `is_a?`, `tap`, `itself`, `to_json`, `pretty_generate`, `raise`, `Float`, `lambda`, `call`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `!` |
-        | Strings | `split`, `gsub`, `sub`, `tr`, `strip`, `lstrip`, `rstrip`, `match`, `match?`, `captures`, `start_with?`, `end_with?`, `index`, `reverse`, `downcase`, `upcase`, `capitalize`, `swapcase`, `titleize`, `camelcase`, `underscore`, `strftime`, `to_i`, `to_f`, `to_sym`, `bytesize` |
+        | Base / comparison | `present?`, `blank?`, `nil?`, `presence`, `is_true?`, `is_a?`, `tap`, `itself`, `to_json`, `pretty_generate`, `raise`, `Float`, `lambda`, `call`, `==`, `!=`, `<`, `<=`, `>`, `>=`, `!` |
+        | Strings | `split`, `gsub`, `sub`, `tr`, `strip`, `lstrip`, `rstrip`, `match`, `match?`, `captures`, `start_with?`, `end_with?`, `index`, `reverse`, `downcase`, `upcase`, `capitalize`, `swapcase`, `titleize`, `camelcase`, `underscore`, `strftime`, `to_i`, `to_f`, `to_sym`, `bytesize`, `encode_base64` |
         | Numbers | `+`, `-`, `*`, `/`, `%`, `**`, `to_s`, `to_i`, `to_f`, `abs`, `ceil`, `times`, durations (`seconds`, `minutes`, `hours`, `days`, `weeks`, `fortnights`), byte helpers (`bytes`, `kilobytes`, `megabytes`, `gigabytes`, `terabytes`, …), `number_to_human_size` |
         | Hashes | `[]`, `[]=`, `dig`, `drill`, `fetch`, `key?`, `delete`, `except`, `slice`, `merge`, `reduce`, `keys`, `values`, `each_value`, `transform_keys`, `transform_values`, `with_indifferent_access`, `deep_dup`, `to_a` |
-        | Arrays | `[]`, `<<`, `push`, `length`, `size`, `first`, `last`, `include?`, `exclude?`, `each`, `each_with_index`, `each_with_object`, `each_slice`, `map`, `flat_map`, `filter`, `filter_map`, `select`, `reject`, `detect`, `reduce`, `sum`, `min`, `max`, `sort`, `sort_by`, `group_by`, `index_by`, `pluck`, `pick`, `uniq`, `compact`, `compact_blank`, `flatten`, `zip`, `take`, `to_h`, `to_set`, `any?`, `all?`, `none?` |
+        | Arrays | `[]`, `<<`, `push`, `length`, `size`, `first`, `last`, `include?`, `exclude?`, `each`, `each_with_index`, `each_with_object`, `each_slice`, `map`, `flat_map`, `filter`, `filter_map`, `select`, `reject`, `detect`, `reduce`, `sum`, `min`, `max`, `sort`, `sort_by`, `group_by`, `index_by`, `pluck`, `pick`, `uniq`, `compact`, `compact_blank`, `flatten`, `zip`, `take`, `to_h`, `to_set`, `any?`, `all?`, `none?`, `where` |
         | Time | `Time.now`, `Time.current`, `Time.parse`, `utc`, `to_datetime`, `iso8601`, `zone`, `ago`, `at` |
         | XML | `text`, `at_xpath` |
 

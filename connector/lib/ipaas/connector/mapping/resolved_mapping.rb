@@ -42,10 +42,9 @@ module IPaaS
         end
 
         def resolve
+          @array_positions = Hash.new(0)
           self.mapping.each do |field_mapping|
-            schema_field(field_mapping.field_id) do |field|
-              add_resolved(field, resolve_field(field, field_mapping))
-            end
+            schema_field(field_mapping.field_id) { |field| resolve_entry(field, field_mapping) }
           end
           resolve_default_fields
           self
@@ -67,7 +66,20 @@ module IPaaS
           JSON.generate(to_hash)
         end
 
+        protected
+
+        def values_unknown_until_run?
+          fields.any? { |field| filled_by_run?(field, self[field.id]) }
+        end
+
         private
+
+        def resolve_entry(field, field_mapping)
+          @array_entry = field_mapping if field.array
+          add_resolved(field, resolve_field(field, field_mapping))
+        ensure
+          @array_entry = nil
+        end
 
         def add_resolved(field, resolved_value)
           return if unstorable?(field, resolved_value)
@@ -85,10 +97,15 @@ module IPaaS
 
         def add_resolved_array(field, resolved_value)
           resolved_value = [resolved_value] unless resolved_value.is_a?(Array)
-          resolved_values = resolved_value.each_with_index.filter_map do |element_value, index|
-            resolve_array_element(field, element_value, index)
+          first_position = reserve_array_positions(field, resolved_value.size)
+          resolved_values = resolved_value.each.with_index(first_position).filter_map do |element_value, position|
+            resolve_array_element(field, element_value, position)
           end
           self[field.id] = (self[field.id] || []) + resolved_values
+        end
+
+        def reserve_array_positions(field, count)
+          @array_positions[field.id].tap { @array_positions[field.id] += count }
         end
 
         def resolve_array_element(field, element_value, index)
@@ -192,7 +209,7 @@ module IPaaS
           errors.add(:base, local_trace.join("\n"))
         end
 
-        def mapping_error(field, message, field_designator = nil, custom_errors = [])
+        def mapping_error(field, message, field_designator = nil, custom_errors = [], entry: @array_entry)
           return unless @validating_mapping
           field_designator = field.try(:id)&.try(:to_s) if field_designator.nil?
 
@@ -202,7 +219,7 @@ module IPaaS
 
           return unless field
 
-          field_mappings_for(field).each do |field_mapping|
+          (entry ? [entry] : field_mappings_for(field)).each do |field_mapping|
             field_mapping.errors.add(:base, msg, field_designator: field_designator)
           end
         end
@@ -265,8 +282,14 @@ module IPaaS
         def resolve_nested(field, mapping)
           nesting = @nesting + (field.array ? 2 : 1)
           ResolvedMapping.new(self.context, field.fields, mapping, nesting: nesting).resolve.tap do |nested|
-            @nested_unseen_by_validation << [field, nested] if unseen_by_validation?(field, nested)
+            next unless unseen_by_validation?(field, nested)
+
+            @nested_unseen_by_validation << [field, nested, @array_entry, entry_designator(field)]
           end
+        end
+
+        def entry_designator(field)
+          field.array ? "#{field.id}[#{@array_positions[field.id]}]" : field.id.to_s
         end
 
         def unseen_by_validation?(field, nested)
@@ -276,7 +299,9 @@ module IPaaS
         end
 
         def report_nested_unseen_by_validation
-          @nested_unseen_by_validation.each { |field, nested| add_nested_field_errors(field, nested, field.id.to_s) }
+          @nested_unseen_by_validation.each do |field, nested, entry, designator|
+            add_nested_field_errors(field, nested, designator, entry: entry)
+          end
         end
 
         # called when all fields have been resolved
@@ -289,6 +314,7 @@ module IPaaS
             # Structural mismatch: variable mapped to a nested field. Check even in designer mode
             # because this is a mapping configuration error, not a missing value.
             validate_variable_nesting_mismatch(field, value)
+            validate_mapped(field)
             next if mapped_nil_in_designer_mode?(field, value)
 
             validate_required(field, value)
@@ -298,19 +324,34 @@ module IPaaS
         end
 
         def mapped_nil_in_designer_mode?(field, value)
+          filled_by_run?(field, value) && (context.try(:runbook).nil? || context.runbook.designer_mode?)
+        end
+
+        def filled_by_run?(field, value)
           return false if value.present?
 
           field_mapping = mapping.detect { |m| m.field_id == field.id }
           return false unless field_mapping
-          return false if (DYNAMIC_MAPPING_TYPES - [:variable]).all? { |type| field_mapping.send(type).nil? }
 
-          context.try(:runbook).nil? || context.runbook.designer_mode?
+          (DYNAMIC_MAPPING_TYPES - [:variable]).any? { |type| !field_mapping.send(type).nil? }
         end
 
         def validate_required(field, value)
           return unless field.required && value.blank? && value != false && !field.disabled
 
           mapping_error(field, "Field '%<field>' is required.")
+        end
+
+        def validate_mapped(field)
+          return unless field.mapping_required && !field.disabled
+          return if field_mappings_for(field).any? { |field_mapping| mapped?(field_mapping) }
+
+          mapping_error(field, "Field '%<field>' is required.")
+        end
+
+        def mapped?(field_mapping)
+          IPaaS::Connector::Mapping::FieldMapping::LEAF_MAPPING_TYPES.any? { |type| !field_mapping.send(type).nil? } ||
+            Array(field_mapping.nested).any? { |nested| mapped?(nested) }
         end
 
         def validate_min_length(field, value)
@@ -331,6 +372,7 @@ module IPaaS
         def validate_field(field, value, field_designator: field.id.to_s)
           return unless @validating_mapping && value.present?
           return if field_validation_errors?(field, field_designator)
+          return validate_unbuilt_nested_value(field, value, field_designator) if unbuilt_nested_value?(field, value)
           return unless valid_type_def_type?(field, value, field_designator)
 
           prune_superfluous_nested_fields!(field, value)
@@ -406,46 +448,37 @@ module IPaaS
           add_nested_field_errors(field, resolved_value, field_designator)
         end
 
-        def add_nested_field_errors(field, resolved_value, field_designator)
-          resolved_value.errors.full_messages.each do |message|
-            mapping_error(field, "Nested field '%<field>' invalid: #{message}", field_designator)
+        def unbuilt_nested_value?(field, value)
+          value.is_a?(ResolvedMapping) && !value.is_a?(field.type_def.ruby_class)
+        end
 
-            populate_individual_nested_field_errors(field, message)
+        def validate_unbuilt_nested_value(field, value, field_designator)
+          @nested_unseen_by_validation.reject! { |_field, nested| nested.equal?(value) }
+          return add_nested_field_errors(field, value, field_designator) unless value.valid?
+          return if context.try(:runbook)&.designer_mode? && value.values_unknown_until_run?
+
+          mapping_error(field, "Field '%<field>' could not be built as a #{field.type_def.ruby_class} " \
+                               'from its nested fields.', field_designator)
+        end
+
+        def add_nested_field_errors(field, resolved_value, field_designator, entry: @array_entry)
+          resolved_value.errors.full_messages.each do |message|
+            mapping_error(field, "Nested field '%<field>' invalid: #{message}", field_designator, entry: entry)
+
+            populate_individual_nested_field_errors(field, message, entry)
           end
         end
 
-        def populate_individual_nested_field_errors(field, message)
-          parent_field_mapping = mapping.detect { |m| m.field_id == field.id }
-          return unless parent_field_mapping&.nested
-
-          # Extract the field ID from the error message
-          # Example: "Field 'frequency' should be one of..." -> "frequency"
-          field_id_match = message.match(/Field '([^']+)'/)
-          return unless field_id_match
-
-          field_id = field_id_match[1]
-
-          # Search for the nested field mapping recursively
-          nested_field_mapping = find_nested_field_mapping_recursively(parent_field_mapping, field_id.to_sym)
-          return unless nested_field_mapping
+        def populate_individual_nested_field_errors(field, message, entry)
+          nested_field_mapping = nested_field_mapping_named(field, message[/\AField '([^']+)'/, 1], entry)
+          return if nested_field_mapping.nil? || nested_field_mapping.errors[:base].include?(message)
 
           nested_field_mapping.errors.add(:base, message)
         end
 
-        def find_nested_field_mapping_recursively(field_mapping, target_field_id)
-          return nil unless field_mapping.nested
-
-          # First, check direct children
-          direct_match = field_mapping.nested.detect { |n| n.field_id == target_field_id }
-          return direct_match if direct_match
-
-          # Then, search recursively in nested children
-          field_mapping.nested.each do |nested|
-            result = find_nested_field_mapping_recursively(nested, target_field_id)
-            return result if result
-          end
-
-          nil
+        def nested_field_mapping_named(field, field_id, entry)
+          parent_field_mapping = entry || mapping.detect { |m| m.field_id == field.id }
+          parent_field_mapping&.nested&.detect { |nested| nested.field_id.to_s == field_id }
         end
 
         def validate_pattern(field, value, field_designator)

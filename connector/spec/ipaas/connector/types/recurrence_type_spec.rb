@@ -59,6 +59,49 @@ describe IPaaS::Connector::Types::RecurrenceType do
     end
   end
 
+  describe 'time of day' do
+    let(:time_schema) do
+      IPaaS::Connector::Schema.new('reference') do
+        field :rec, 'Rec', :recurrence
+      end
+    end
+
+    def resolve_time_of_day(time_of_day)
+      nested = [
+        { field_id: :frequency, fixed: 'daily' },
+        { field_id: :time_zone, fixed: 'UTC' },
+        { field_id: :interval, fixed: 1 },
+        { field_id: :time_of_day, **time_of_day },
+      ]
+      mapping = [{ field_id: :rec, nested: nested }]
+      IPaaS::Connector::Mapping::ResolvedMapping.new(Object.new, time_schema.fields, mapping).resolve
+    end
+
+    it 'refuses a row or a list a Proc hands to the time of day' do
+      { "{ 'Start At' => '01.12.2026 16:00' }" => Hash, "['01.12.2026 16:00']" => Array }.each do |row, kind|
+        resolved = resolve_time_of_day(proc: row)
+        expect(resolved).not_to be_valid
+        expect(resolved.errors[:base])
+          .to eq(["Nested field 'rec' invalid: Type of field 'time_of_day' invalid, expected String found #{kind}."])
+      end
+    end
+
+    it 'refuses a time it could only guess from an offset or a range' do
+      ["'9.30 pm +01:00'", "'+01:00'", "'9-5pm'", "'9h–18'"].each do |text|
+        resolved = resolve_time_of_day(proc: text)
+        expect(resolved).not_to be_valid
+        expect(resolved.errors[:base]).to eq(["Nested field 'rec' invalid: Field 'time_of_day' is invalid."])
+      end
+    end
+
+    it 'refuses a time past 24:00 and accepts 24:00 itself' do
+      resolved = resolve_time_of_day(fixed: '24:30')
+      expect(resolved).not_to be_valid
+      expect(resolved.errors[:base]).to eq(["Nested field 'rec' invalid: Field 'time_of_day' is invalid."])
+      expect(resolve_time_of_day(fixed: '24:00')).to be_valid
+    end
+  end
+
   describe 'schema' do
     let(:schema) { subject.schema }
 

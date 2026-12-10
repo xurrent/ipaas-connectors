@@ -755,6 +755,58 @@ describe IPaaS::Connector::Runbook do
     end
   end
 
+  context 'job state key length' do
+    let(:limit) { IPaaS::Connector::Runbook::MAX_JOB_STATE_KEY_LENGTH }
+    let(:output_reference) { 'r' * (limit - 'action_output_'.length) }
+    let(:iteration_reference) { 'r' * (limit - 'action_iteration_state_'.length) }
+    let(:variable_id) { 'v' * (limit - 'variable:'.length) }
+
+    before { runbook.job_state = IPaaS::Job::MemoryStore.new }
+
+    it 'keeps action output, iteration state and an undefined variable under a key that fills the limit' do
+      runbook.store_action_output(output_reference, { a: 1 })
+      runbook.store_action_iteration_state(iteration_reference, { i: 2 })
+      runbook.write_variable(variable_id, 3)
+
+      expect(runbook.action_output(output_reference)).to eq('a' => 1)
+      expect(runbook.action_iteration_state(iteration_reference)).to eq('i' => 2)
+      expect(runbook.read_variable(variable_id)).to eq(3)
+    end
+
+    it 'refuses a key one character longer before it reaches the job state' do
+      message = "A job state key can be at most #{limit} characters; this one has #{limit + 1}."
+      expect(runbook.job_state).not_to receive(:read)
+      expect(runbook.job_state).not_to receive(:write)
+
+      expect { runbook.store_action_output("#{output_reference}r", {}) }.to raise_error(IPaaS::Job::KeyTooLong, message)
+      expect { runbook.action_output("#{output_reference}r") }.to raise_error(IPaaS::Job::KeyTooLong, message)
+      expect { runbook.store_action_iteration_state("#{iteration_reference}r", {}) }
+        .to raise_error(IPaaS::Job::KeyTooLong, message)
+      expect { runbook.action_iteration_state("#{iteration_reference}r") }
+        .to raise_error(IPaaS::Job::KeyTooLong, message)
+      expect { runbook.write_variable("#{variable_id}v", 3) }.to raise_error(IPaaS::Job::KeyTooLong, message)
+      expect { runbook.read_variable("#{variable_id}v") }.to raise_error(IPaaS::Job::KeyTooLong, message)
+    end
+
+    it 'keeps the output and iteration state of the longest references the reference length limit allows' do
+      longest = 'r' * IPaaS::Connector::Runbook::MAX_REFERENCE_LENGTH
+
+      runbook.store_action_output(longest, { a: 1 }, output_schema_reference: longest)
+      runbook.store_action_iteration_state(longest, { i: 2 })
+
+      expect(runbook.action_output(longest, output_schema_reference: longest)).to eq('a' => 1)
+      expect(runbook.action_iteration_state(longest)).to eq('i' => 2)
+    end
+
+    it 'counts the output schema reference and its separator in the action output key' do
+      shorter_reference = output_reference[0...-"#{IPaaS::Connector::Runbook::ACTION_STORE_KEY_SEPARATOR}s".length]
+
+      expect(runbook.action_output(shorter_reference, output_schema_reference: 's')).to be_nil
+      expect { runbook.action_output("#{shorter_reference}r", output_schema_reference: 's') }
+        .to raise_error(IPaaS::Job::KeyTooLong)
+    end
+  end
+
   context 'action outputs' do
     it 'is nil for unknown action' do
       expect(runbook.action_output('abc')).to be_nil

@@ -191,6 +191,8 @@ describe IPaaS::Connector::Common::ProcRules::ValidConstantsRule do
       'helpers.kind_of?(Time)',
       'begin; 1; rescue ArgumentError, StandardError; 2; end',
       'begin; 1; rescue ::TypeError; 2; end',
+      'begin; 1; rescue IPaaS::Job::LockLimitExceeded; 2; end',
+      'begin; 1; rescue IPaaS::Job::KeyTooLong; 2; end',
       'begin; 1; rescue ArgumentError => e; e; end',
       'begin; 1; rescue StandardError; [1]; end',
       'ActiveSupport::SecurityUtils.secure_compare("a", "b")',

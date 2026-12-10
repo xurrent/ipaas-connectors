@@ -42,7 +42,7 @@ module IPaaS
               field :date, 'Date', :date,
                     required: true
 
-              field :time, 'Time', :time,
+              field :time, 'Time', :time_of_day,
                     required: true
 
               field :time_zone, 'Time Zone', :time_zone,
@@ -53,11 +53,24 @@ module IPaaS
           private
 
           def resolve_from_hash(resolved_value)
-            date_time = resolved_value[:date].in_time_zone(resolved_value[:time_zone])
-            time = resolved_value[:time]
-            date_time.change({ hour: time.hour, min: time.min, sec: time.sec }).to_datetime
+            parts = resolved_value.with_indifferent_access
+            date = DateType.resolve(parts[:date])
+            hour, min, sec = clock_parts(parts[:time])
+            time_zone = TimeZoneType.resolve(parts[:time_zone])
+            return resolved_value unless hour && time_zone.present? && date_or_time?(date)
+
+            date.in_time_zone(time_zone).change({ hour: hour, min: min, sec: sec }).to_datetime
           rescue StandardError
             resolved_value
+          end
+
+          def date_or_time?(value)
+            value.acts_like?(:date) || value.acts_like?(:time)
+          end
+
+          def clock_parts(time)
+            text = TimeOfDayType.resolve(time)
+            TimeOfDayType.clock_parts(text) if text.is_a?(String)
           end
         end
       end

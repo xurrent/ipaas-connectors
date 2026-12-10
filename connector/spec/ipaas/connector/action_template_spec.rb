@@ -129,6 +129,23 @@ describe IPaaS::Connector::ActionTemplate do
       end.to raise_error('Duplicate schema reference: ref 1.')
     end
 
+    it 'accepts an output schema reference of 120 characters, the reference length limit' do
+      expect(IPaaS::Connector::Runbook::MAX_REFERENCE_LENGTH).to eq(120)
+      action_template.name = 'my action_template'
+      action_template.output_schema('s' * 120) {}
+
+      expect(action_template).to be_valid
+    end
+
+    it 'refuses an output schema reference of 121 characters' do
+      action_template.name = 'my action_template'
+      action_template.output_schema('s' * 121) {}
+
+      expect(action_template).not_to be_valid
+      expect(action_template.errors.full_messages)
+        .to eq(["Output schema reference (#{'s' * 121}) can be at most 120 characters; this one has 121."])
+    end
+
     it 'should require the run function' do
       action_template = IPaaS::Connector::ActionTemplate.new('foo')
       expect(action_template).not_to be_valid

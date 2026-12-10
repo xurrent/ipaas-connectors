@@ -159,19 +159,29 @@ module IPaaS
       def run_after_update_passes(context, field_mapping, values, &block)
         MAX_AFTER_UPDATE_PASSES.times do |pass|
           @after_update_pass = pass + 1
-          previous = values.to_hash
+          previous_values = values.to_hash
+          previous_fields = field_structure if pass > 0
           values = next_after_update_values(context, field_mapping, values, &block)
-          return values if values.base_error || values.to_hash == previous
+          return values if after_update_settled?(values, previous_values, previous_fields)
         end
         fail_unsettled_after_update(values)
       ensure
         @after_update_pass = nil
       end
 
+      def after_update_settled?(values, previous_values, previous_fields)
+        values.base_error || values.to_hash == previous_values ||
+          (previous_fields && field_structure == previous_fields)
+      end
+
       def next_after_update_values(context, field_mapping, values, &block)
         update_values_after_update(context, field_mapping, values).tap { |v| block&.call(v) }
       rescue StandardError, SystemStackError => e
         values.tap { |v| v.base_error = e }
+      end
+
+      def field_structure
+        Array(fields).map { |field| field.is_a?(Field) ? field.to_h_ref : field.class }
       end
 
       def fail_unsettled_after_update(values)

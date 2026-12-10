@@ -406,6 +406,17 @@ describe IPaaS::Connector::Common::ProcHelper do
         expect(helper.errors).to be_empty
       end
 
+      it 'should allow and execute procs using where, is_true? and encode_base64' do
+        proc = "[{ 'id' => 'fenster', 'value' => 'Yes' }].where('id' => 'fenster').first['value'].is_true?"
+        helper = IPaaS::Connector::Common::ProcHelper.new(Object.new, proc)
+        expect(helper.execute_if_valid).to be(true)
+        expect(helper.errors).to be_empty
+
+        helper = IPaaS::Connector::Common::ProcHelper.new(Object.new, "'äöü'.encode_base64")
+        expect(helper.execute_if_valid).to eq('w6TDtsO8')
+        expect(helper.errors).to be_empty
+      end
+
       it 'should validate save navigation methods' do
         helper = IPaaS::Connector::Common::ProcHelper.new(Object.new, 'self&.send(:foo)')
         expect(helper.execute_if_valid).to be_nil

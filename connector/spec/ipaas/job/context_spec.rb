@@ -33,6 +33,11 @@ describe IPaaS::Job::Context do
       context.log('foo %<bar>s', { bar: 'bie' }.with_indifferent_access)
     end
 
+    it 'should log Windows-1252 and non-ASCII UTF-8 values together as UTF-8' do
+      expect_any_instance_of(Logger).to receive(:info).with('Größe: Müller €')
+      context.log('%<header>s: %<body>s', { header: 'Größe', body: 'Müller €'.encode('Windows-1252') })
+    end
+
     it 'returns nothing of what the logger returns' do
       context.logger = instance_double(Logger, info: Object.new)
 
@@ -191,6 +196,22 @@ describe IPaaS::Job::Context do
         context.fail_job!('foo %<bar>s', { bar: 'bie' }.with_indifferent_access)
       end.to raise_error(IPaaS::Job::FailJob, 'foo bie')
     end
+
+    def failure(context, message)
+      context.fail_job!(message)
+    rescue IPaaS::Job::FailJob => e
+      e
+    end
+
+    it "marks the error logged when it goes to the step's own logger, a missing message included" do
+      context.logger = Logger.new(nil)
+
+      expect([failure(context, 'foo'), failure(context, nil)].map(&:logged?)).to eq([true, true])
+    end
+
+    it 'leaves the error unmarked when there is no logger of its own, as for a connection' do
+      expect(failure(context, 'foo')).not_to be_logged
+    end
   end
 
   describe 'finish_job!' do
@@ -292,6 +313,34 @@ describe IPaaS::Job::Context do
 
       context.job_context_identifier = ' '
       expect(context.job_context_identifier).to be_nil
+    end
+
+    describe 'length' do
+      let(:limit) { IPaaS::Job::Context::MAX_JOB_CONTEXT_IDENTIFIER_LENGTH }
+
+      it 'sets an identifier at the limit and refuses one character more, keeping the identifier it had' do
+        context.job_context_identifier = 'é' * limit
+        expect(context.job_context_identifier).to eq('é' * limit)
+
+        expect { context.job_context_identifier = 'k' * (limit + 1) }
+          .to raise_error(IPaaS::Job::KeyTooLong,
+                          "A job context identifier can be at most #{limit} characters; this one has #{limit + 1}.")
+        expect(context.job_context_identifier).to eq('é' * limit)
+      end
+
+      it 'measures an identifier that is not a String by its text' do
+        context.job_context_identifier = 10**(limit - 1)
+        expect(context.job_context_identifier).to eq(10**(limit - 1))
+
+        expect { context.job_context_identifier = 10**limit }.to raise_error(IPaaS::Job::KeyTooLong)
+      end
+
+      it 'clears the identifier for a blank one past the limit, since only what would be stored is measured' do
+        context.job_context_identifier = 'kept'
+
+        context.job_context_identifier = ' ' * (limit + 1)
+        expect(context.job_context_identifier).to be_nil
+      end
     end
   end
 

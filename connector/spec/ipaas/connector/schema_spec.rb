@@ -267,6 +267,30 @@ describe IPaaS::Connector::Schema do
       expect(resolved.errors[:base].join).to match(/never settled/)
     end
 
+    it 'should settle when a mapping reads the clock but the fields stay the same' do
+      after_update = ->(fields, _values) { fields }
+      schema.field :stamp, 'Stamp', :string
+      schema.after_update(&after_update)
+
+      resolved = schema.resolve(Object.new, [{ field_id: 'stamp', proc: 'Time.now.iso8601(9)' }])
+      expect(resolved).to be_valid
+      expect(resolved['stamp']).to match(/\A\d{4}-\d\d-\d\dT/)
+    end
+
+    it 'should snapshot the fields only from the second pass' do
+      after_update = ->(fields, _values) { fields }
+      schema.field :foo, 'Foo', :string
+      schema.field :stamp, 'Stamp', :string
+      schema.after_update(&after_update)
+      allow(schema).to receive(:field_structure).and_call_original
+
+      schema.resolve(Object.new, [{ field_id: 'foo', fixed: 'v' }])
+      expect(schema).not_to have_received(:field_structure)
+
+      expect(schema.resolve(Object.new, [{ field_id: 'stamp', proc: 'Time.now.iso8601(9)' }])).to be_valid
+      expect(schema).to have_received(:field_structure).twice
+    end
+
     it 'should not report a shallow after_update that settles within the pass bound' do
       after_update = ->(fields, _values) {
         fields.detect(&:disabled)&.disabled(false)

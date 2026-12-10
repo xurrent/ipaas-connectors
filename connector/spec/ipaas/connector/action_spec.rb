@@ -669,6 +669,142 @@ describe IPaaS::Connector::Action do
           .to contain_exactly("(numbers) invalid action references: 'nope', 'doesnot_exist_either', 'also_not'")
       end
     end
+
+    context 'length limit' do
+      let(:limit) { IPaaS::Connector::Runbook::MAX_REFERENCE_LENGTH }
+      let(:branch_connector) do
+        IPaaS::Connector::Connector.new('branch-connector') do
+          action 'branch-action-uuid' do
+            name 'Branch'
+            nested true
+
+            input_schema do
+              field :branches, 'Branches', :string, array: true, required: true
+
+              after_update do |_fields, values|
+                action.output_schemas.clear
+                values[:branches].each { |branch| output_schema(branch) {} }
+              end
+            end
+
+            run do
+              [{ schema_reference: action.input[:branches].first, output: {} }]
+            end
+          end
+        end
+      end
+      let(:branch_connection) do
+        IPaaS::Connector::Connection.parse(
+          { uuid: 'branch_connection_uuid', direction: 'outbound', name: 'branch connection',
+            connector: { uuid: branch_connector.uuid }, },
+        )
+      end
+      let(:branches_from_trigger_output) { { field_id: 'branches', proc: '[trigger_output[:branch] || "short"]' } }
+
+      def branch_action(reference, branches_mapping)
+        IPaaS::Connector::Action.parse(
+          runbook,
+          { reference: reference, outbound_connection: { uuid: branch_connection.uuid },
+            action_template: { uuid: 'branch-action-uuid' }, input_mapping: [branches_mapping], },
+        )
+      end
+
+      def too_long(label, reference)
+        "#{label} (#{reference}) can be at most #{limit} characters; this one has #{reference.length}."
+      end
+
+      it 'accepts an update to a reference at the limit' do
+        action1 = IPaaS::Connector::Action.parse(runbook, { name: 'action1', reference: 'action1' })
+        runbook.actions = [action1]
+
+        action1.reference = 'r' * limit
+
+        expect(action1.reference).to eq('r' * limit)
+      end
+
+      it 'refuses to update to a reference one character over the limit, naming it' do
+        over_limit = 'r' * (limit + 1)
+        action1 = IPaaS::Connector::Action.parse(runbook, { name: 'action1', reference: 'action1' })
+        runbook.actions = [action1]
+
+        expect { action1.reference = over_limit }
+          .to raise_error(described_class::InvalidReference, too_long('Action reference', over_limit))
+        expect(action1.reference).to eq('action1')
+      end
+
+      it 'accepts a reference and an output schema reference at the limit' do
+        action = branch_action('r' * limit, { field_id: 'branches', fixed: ['b' * limit] })
+
+        expect(action.output_schemas.map(&:reference)).to eq(['b' * limit])
+        expect(action).to be_valid
+      end
+
+      it 'loads a reference and an output schema reference over the limit, and reports both' do
+        reference = 'r' * (limit + 1)
+        branch = 'b' * (limit + 1)
+        action = branch_action(reference, { field_id: 'branches', fixed: [branch] })
+
+        expect(action).not_to be_valid
+        expect(action.errors[:base]).to eq([too_long('Action reference', reference),
+                                            too_long('Output schema reference', branch),])
+      end
+
+      it 'fails a run before the action does its work, naming every reference over the limit' do
+        reference = 'r' * (limit + 1)
+        branch = 'b' * (limit + 1)
+        action = branch_action(reference, { field_id: 'branches', fixed: [branch] })
+        output_proc = -> { raise 'the action did its work' }
+
+        expect { action.run(output_proc) }
+          .to raise_error(IPaaS::Job::FailJob,
+                          "#{too_long('Action reference', reference)}\n#{too_long('Output schema reference', branch)}")
+      end
+
+      it 'fails a run before the action does its work when run-time data maps a schema reference over the limit' do
+        branch = 'b' * (limit + 1)
+        action = branch_action('branching', branches_from_trigger_output)
+        runbook.store_trigger_output({ branch: branch })
+        output_proc = -> { raise 'the action did its work' }
+
+        expect(action.output_schemas.map(&:reference)).to eq(['short'])
+        expect { action.run(output_proc) }
+          .to raise_error(IPaaS::Job::FailJob, too_long('Output schema reference', branch))
+      end
+
+      it 'runs the action when run-time data maps an output schema reference at the limit' do
+        branch = 'b' * limit
+        action = branch_action('branching', branches_from_trigger_output)
+        runbook.store_trigger_output({ branch: branch })
+
+        expect(action.run).to eq([{ output: {}, schema_reference: branch }])
+      end
+
+      it 'lets the next job run once the job whose run-time data mapped a branch over the limit failed' do
+        branch = 'b' * (limit + 1)
+        action = branch_action('branching', branches_from_trigger_output)
+        output_proc = -> { [{ schema_reference: action.input[:branches].first, output: {} }] }
+
+        runbook.in_execution_mode do
+          runbook.store_trigger_output({ branch: branch })
+          expect { action.run(output_proc) }
+            .to raise_error(IPaaS::Job::FailJob, too_long('Output schema reference', branch))
+          expect(action.output_schemas.map(&:reference)).to eq([branch])
+
+          runbook.store_trigger_output({ branch: 'next' })
+          expect(action).to be_valid
+          expect(action.run(output_proc)).to eq([{ output: {}, schema_reference: 'next' }])
+        end
+      end
+
+      it 'leaves reference lengths to the run during a job, and reports them when validated outside one' do
+        branch = 'b' * (limit + 1)
+        action = branch_action('branching', { field_id: 'branches', fixed: [branch] })
+
+        runbook.in_execution_mode { expect(action).to be_valid }
+        expect(action).not_to be_valid
+        expect(action.errors[:base]).to eq([too_long('Output schema reference', branch)])
+      end
+    end
   end
 
   it 'should define a self reference' do
@@ -1160,6 +1296,19 @@ describe IPaaS::Connector::Action do
     it 'no iteration state allowed for non-nested actions' do
       expect { set_iteration_state_value(IPaaS::Connector::Action.new, {}) }
         .to raise_error(IPaaS::Job::FailJob, 'Iteration state only available for nested actions.')
+    end
+
+    it 'reads no iteration state for a non-nested action, so a reference whose output key fits is not refused' do
+      reference = 'r' * (IPaaS::Connector::Runbook::MAX_JOB_STATE_KEY_LENGTH - 'action_output_'.length)
+      plain = IPaaS::Connector::Action.new(reference)
+      nested = IPaaS::Connector::Action.new(reference)
+      [plain, nested].each { |action| allow(action).to receive(:runbook).and_return(runbook) }
+      allow(nested).to receive(:nested?).and_return(true)
+      runbook.store_action_output(reference, { a: 1 })
+      expect(runbook.job_state).not_to receive(:read)
+
+      expect([plain.iteration_state, plain.iteration_count]).to eq([nil, 0])
+      expect { nested.iteration_count }.to raise_error(IPaaS::Job::KeyTooLong)
     end
 
     it 'iteration state value must be a hash' do

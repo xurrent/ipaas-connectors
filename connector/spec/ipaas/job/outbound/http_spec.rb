@@ -383,6 +383,33 @@ describe IPaaS::Job::Outbound::HTTP do
     end
   end
 
+  describe 'escape_url_path_segment' do
+    [['jane@contoso.com', 'jane@contoso.com'],
+     ["o'brien+news@contoso.com", "o'brien+news@contoso.com"],
+     ['jane_fabrikam.com#EXT#@contoso.onmicrosoft.com', 'jane_fabrikam.com%23EXT%23@contoso.onmicrosoft.com'],
+     ['9c46a35a-b7cd-42ef-9ce5-9ea1481d40f1', '9c46a35a-b7cd-42ef-9ce5-9ea1481d40f1'],
+     ['a/b?c%d e', 'a%2Fb%3Fc%25d%20e'],
+     ['a^b{c}|d`e@contoso.com', 'a%5Eb%7Bc%7D%7Cd%60e@contoso.com'],
+     ['josé@contoso.com', 'jos%C3%A9@contoso.com'],
+     ["!$&'()*+,;=:@-._~", "!$&'()*+,;=:@-._~"],
+     [nil, ''],].each do |value, escaped|
+      it "escapes #{value.inspect} for a URL path segment as #{escaped.inspect}" do
+        expect(connection.escape_url_path_segment(value)).to eq(escaped)
+      end
+    end
+
+    it 'returns a UTF-8 String' do
+      expect(connection.escape_url_path_segment('josé').encoding).to eq(Encoding::UTF_8)
+    end
+
+    it 'gives a segment that URI parses, where the raw characters make it raise' do
+      raw = 'a^b{c}@contoso.com'
+      expect { URI.parse("https://graph.microsoft.com/v1.0/users/#{raw}") }.to raise_error(URI::InvalidURIError)
+      segment = connection.escape_url_path_segment(raw)
+      expect { URI.parse("https://graph.microsoft.com/v1.0/users/#{segment}") }.not_to raise_error
+    end
+  end
+
   describe 'raw query parameters' do
     let(:raw) { IPaaS::Job::Outbound::HTTP.raw_param_value('a%3Bb') }
 

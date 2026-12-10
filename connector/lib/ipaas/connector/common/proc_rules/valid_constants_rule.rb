@@ -85,6 +85,8 @@ module IPaaS
             [:Job, :ContentType] => [:detect_content_type],
             [:Job, :DiscardTriggerEvent] => [],
             [:Job, :FailJob] => [],
+            [:Job, :KeyTooLong] => [],
+            [:Job, :LockLimitExceeded] => [],
             [:Job, :RescheduleJob] => [],
             [:Job, :Outbound, :HTTP] => [:create_binary_part, :raw_param_value],
             [:Job, :Outbound, :CustomerCredentialsError] => [],

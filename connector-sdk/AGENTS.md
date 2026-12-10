@@ -33,12 +33,13 @@ shows the pattern.
 A guard in a `run` block or helper for any of these is dead code, because the action never reaches
 it. Verified while building `jamf_connector`.
 
-| Constraint                        | Where           | What you get instead                                                                                                                                                                                          |
-| --------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `min:` / `max:` on an input field | input mapping   | `Action invalid: Input mapping invalid: Field 'page_size' should be at most 100.`                                                                                                                             |
-| `enumeration:` on an input field  | input mapping   | the action is invalid; an unlisted value never arrives                                                                                                                                                        |
-| `:date_time` input type           | input mapping   | a parseable String is coerced to `DateTime`, an unparseable one is rejected: `Type of field 'updated_since' invalid, expected DateTime found String.`                                                         |
-| `:uri` config field               | `config.valid?` | a schemeless URL fails validation, and `config_tester` short-circuits to `Connection configuration is invalid.` before your block runs. `:uri` does accept `http://`, so an https-only check still has a job. |
+| Constraint                            | Where           | What you get instead                                                                                                                                                                                                                     |
+| ------------------------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `min:` / `max:` on an input field     | input mapping   | `Action invalid: Input mapping invalid: Field 'page_size' should be at most 100.`                                                                                                                                                        |
+| `enumeration:` on an input field      | input mapping   | the action is invalid; an unlisted value never arrives                                                                                                                                                                                   |
+| `:date_time` input type               | input mapping   | a parseable String is coerced to `DateTime`, an unparseable one is rejected: `Type of field 'updated_since' invalid, expected DateTime found String.`                                                                                    |
+| `mapping_required:` on an input field | input mapping   | `Action invalid: Input mapping invalid: Field 'lines' is required.` at promote and at run time while the field has no mapping. Unlike `required:`, a mapping that resolves to blank or `[]` passes, so a run with no records still works |
+| `:uri` config field                   | `config.valid?` | a schemeless URL fails validation, and `config_tester` short-circuits to `Connection configuration is invalid.` before your block runs. `:uri` does accept `http://`, so an https-only check still has a job.                            |
 
 So clamp nothing you already declared. Supply defaults, and let the mapping reject the rest.
 
@@ -60,7 +61,9 @@ Only what a schema declares crosses the boundary. Nested schema fields default t
 `remove_unmapped_fields: true`, and `ResolvedMapping` strips every key the schema does not name
 (`connector/lib/ipaas/connector/mapping/resolved_mapping.rb:283`). So an API field your
 `output_schema` omits does not reach the runbook at all, however faithfully the run block returned
-it. The same applies to `input_schema`: a parameter you did not declare cannot be sent.
+it. The same applies to `input_schema`: a parameter you did not declare cannot be sent. A nested
+field that sets `remove_unmapped_fields: false` keeps those keys; Compose CSV sets it, so it can
+refuse a line with an unknown key.
 
 This is why "every field that CAN appear in ANY response MUST be in output_schema" is a correctness
 rule and not a tidiness rule. A missing declaration, or a field id that does not match what

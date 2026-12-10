@@ -4,6 +4,17 @@ module IPaaS
     end
 
     class FailJob < IPaaS::Error
+      def self.logged?(error)
+        error.is_a?(self) && error.logged?
+      end
+
+      def logged!
+        @logged = true
+      end
+
+      def logged?
+        @logged == true
+      end
     end
 
     class FinishJob < IPaaS::Error
@@ -24,6 +35,8 @@ module IPaaS
       proc_safe :log, :discard_trigger_event!, :fail_job!, :finish_job!, :backoff,
                 :job_context_identifier, :job_context_identifier=
 
+      MAX_JOB_CONTEXT_IDENTIFIER_LENGTH = 255
+
       mattr_accessor :extensions do
         []
       end
@@ -38,6 +51,10 @@ module IPaaS
           inclusions.each do |inclusion|
             inclusion.send(:include, extension_class)
           end
+        end
+
+        def check_job_context_identifier_length!(identifier)
+          KeyTooLong.check!('job context identifier', identifier, MAX_JOB_CONTEXT_IDENTIFIER_LENGTH)
         end
 
         # Ambient logger consulted by authored procs when no explicit per-instance logger is
@@ -83,7 +100,7 @@ module IPaaS
         def fail_job!(message, interpolation = nil)
           message = interpolate(message, interpolation)
           logger.error(message)
-          raise FailJob, message
+          raise FailJob.new(message).tap { |error| error.logged! if @logger }
         end
 
         def finish_job!(message = 'Runbook execution completed', interpolation = nil)
@@ -104,6 +121,7 @@ module IPaaS
 
         def job_context_identifier=(identifier)
           value_to_store = identifier.presence
+          Context.check_job_context_identifier_length!(value_to_store)
           return if job_context_identifier == value_to_store
 
           job_context_identifier_store&.store_job_context_identifier(value_to_store)
@@ -125,7 +143,7 @@ module IPaaS
         def interpolate(message, interpolation)
           return message unless interpolation
 
-          message % interpolation.symbolize_keys
+          message % IPaaS::Job::LogText.utf8(interpolation.symbolize_keys)
         end
 
         def job_context_identifier_store

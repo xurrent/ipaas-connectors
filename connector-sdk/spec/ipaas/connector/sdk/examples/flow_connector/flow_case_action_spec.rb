@@ -40,6 +40,35 @@ describe 'Flow Case Action', :action do
         end
       end
     end
+
+    context 'with a match of 120 characters' do
+      let(:action_input) do
+        [
+          { field_id: :expression, fixed: 'x' },
+          { field_id: :matches, fixed: ['m' * 120] },
+        ]
+      end
+
+      it 'accepts the match as an output schema reference' do
+        expect(action.output_schema.map(&:reference)).to eq(['m' * 120, 'else'])
+        expect(action).to be_valid
+      end
+    end
+
+    context 'with a match of 121 characters' do
+      let(:action_input) do
+        [
+          { field_id: :expression, fixed: 'x' },
+          { field_id: :matches, fixed: ['m' * 121] },
+        ]
+      end
+
+      it 'refuses the match as an output schema reference' do
+        expect(action).not_to be_valid
+        expect(action.full_error_messages)
+          .to include("Output schema reference (#{'m' * 121}) can be at most 120 characters; this one has 121.")
+      end
+    end
   end
 
   context 'run' do

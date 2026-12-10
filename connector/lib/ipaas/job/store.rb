@@ -1,5 +1,16 @@
 module IPaaS
   module Job
+    class KeyTooLong < IPaaS::Error
+      class << self
+        def check!(label, key, maximum)
+          length = key.to_s.length
+          return if length <= maximum
+
+          raise self, "A #{label} can be at most #{maximum} characters; this one has #{length}."
+        end
+      end
+    end
+
     module Store
       extend ActiveSupport::Concern
       extend IPaaS::Connector::Common::ProcRules::ProcSafe
@@ -9,6 +20,15 @@ module IPaaS
       # Not a StandardError to ensure these fundamental exceptions are not swallowed by standard error handlers.
       # rubocop:disable-next Lint/InheritException
       class UnresolvableStoreScope < Exception; end
+
+      MAX_NAMESPACED_KEY_LENGTH = 512
+
+      class << self
+        def check_key_length!(namespace, key)
+          prefix_length = namespace.blank? ? 0 : "#{namespace}:".length
+          KeyTooLong.check!('store key in this namespace', key, MAX_NAMESPACED_KEY_LENGTH - prefix_length)
+        end
+      end
 
       included do
         def self.store_for(_, namespace: nil)

@@ -26,4 +26,46 @@ describe IPaaS::Job::MemoryStore do
       expect(store.read('other')).to eq('kept')
     end
   end
+
+  describe 'key length' do
+    let(:store) { described_class.new(namespace: 'ns') }
+    let(:longest_key_length) { IPaaS::Job::Store::MAX_NAMESPACED_KEY_LENGTH - 'ns:'.length }
+
+    it 'reads, writes and deletes a key that fills the limit together with its namespace' do
+      key = 'é' * longest_key_length
+
+      store.write(key, 'kept')
+      expect(store.read(key)).to eq('kept')
+      expect(store.delete(key)).to be(true)
+    end
+
+    it 'refuses a key one character longer on read, write and delete before it reaches the cache' do
+      key = 'k' * (longest_key_length + 1)
+      message = "A store key in this namespace can be at most #{longest_key_length} characters; " \
+                "this one has #{longest_key_length + 1}."
+      expect(store.store).not_to receive(:read)
+      expect(store.store).not_to receive(:write)
+      expect(store.store).not_to receive(:delete)
+
+      expect { store.write(key, 'value') }.to raise_error(IPaaS::Job::KeyTooLong, message)
+      expect { store.read(key) }.to raise_error(IPaaS::Job::KeyTooLong, message)
+      expect { store.delete(key) }.to raise_error(IPaaS::Job::KeyTooLong, message)
+    end
+
+    it 'gives a key without a namespace the whole limit' do
+      unnamespaced = described_class.new
+      key = 'k' * IPaaS::Job::Store::MAX_NAMESPACED_KEY_LENGTH
+
+      unnamespaced.write(key, 'kept')
+      expect(unnamespaced.read(key)).to eq('kept')
+      expect { unnamespaced.read("#{key}k") }.to raise_error(IPaaS::Job::KeyTooLong)
+    end
+
+    it 'measures a key that is not a String by its text' do
+      store.write(10**(longest_key_length - 1), 'kept')
+
+      expect(store.read(10**(longest_key_length - 1))).to eq('kept')
+      expect { store.read(10**longest_key_length) }.to raise_error(IPaaS::Job::KeyTooLong)
+    end
+  end
 end

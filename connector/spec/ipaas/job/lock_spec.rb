@@ -81,6 +81,32 @@ describe IPaaS::Job::Lock do
     end
   end
 
+  describe 'limits' do
+    let(:longest_key_length) { IPaaS::Job::Lock::MAX_NAMESPACE_AND_KEY_LENGTH - context.send(:lock_namespace).length }
+
+    it 'locks a key that fills the limit together with its namespace, and refuses one character more catchably' do
+      expect(context.with_lock('é' * longest_key_length) { :ok }).to eq(:ok)
+
+      expect(context.locker).not_to receive(:try_acquire)
+      expect { context.with_lock('k' * (longest_key_length + 1)) { :never } }
+        .to raise_error(IPaaS::Job::LockLimitExceeded,
+                        "A lock key can be at most #{longest_key_length} characters here; " \
+                        "this one has #{longest_key_length + 1}.")
+    end
+
+    it 'measures a key that is not a String by its text' do
+      expect(context.with_lock(12_345) { :ok }).to eq(:ok)
+      expect { context.with_lock(10**longest_key_length) { :never } }.to raise_error(IPaaS::Job::LockLimitExceeded)
+    end
+
+    it 'passes a limit the locker refuses on to the caller, without running the block or rescheduling' do
+      allow(context.locker).to receive(:try_acquire).and_raise(IPaaS::Job::LockLimitExceeded, 'too many')
+
+      expect { context.with_lock('k') { raise 'inner block must not run' } }
+        .to raise_error(IPaaS::Job::LockLimitExceeded, 'too many')
+    end
+  end
+
   describe 'pluggable locker_for' do
     it 'uses MemoryLocker by default' do
       expect(context.locker).to be_a(IPaaS::Job::MemoryLocker)
